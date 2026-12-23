@@ -1,11 +1,12 @@
 #!/usr/bin/env node
-// Browser tests for the site (index.html + app.js), at phone width.
+// Browser tests for the site (index.html + app.js).
 //
 //   npm install playwright && npx playwright install chromium   (once)
-//   node tests/browser_test.js           # page logic, YouTube blocked (works offline)
+//   node tests/browser_test.js           # page behaviour, YouTube blocked (works offline)
 //   node tests/browser_test.js --online  # also the automatic fallback, against real YouTube
 //
-// Serves the repository itself on a local port, so it tests the working tree.
+// Serves the repository itself on a local port, so it tests the working tree. Every test
+// gets its own browser context (fresh storage) and they run side by side.
 const fs = require('fs');
 const http = require('http');
 const path = require('path');
@@ -14,12 +15,9 @@ const { chromium } = require('playwright');
 const repo = path.join(__dirname, '..');
 const online = process.argv.includes('--online');
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json' };
-let failures = 0;
-
-function check(name, ok, detail = '') {
-  console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${detail ? `  (${detail})` : ''}`);
-  if (!ok) failures += 1;
-}
+const read = (name) => JSON.parse(fs.readFileSync(path.join(repo, name)));
+const years = read('years.json');
+const phone = { width: 390, height: 844 };
 
 function serve() {
   const server = http.createServer((req, res) => {
@@ -34,87 +32,233 @@ function serve() {
   return new Promise((resolve) => server.listen(0, () => resolve(server)));
 }
 
-async function pageLogic(browser, base) {
-  const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
-  const errors = [];
-  page.on('pageerror', (e) => errors.push(e.message));
-  await page.route(/youtube\.com/, (r) => r.abort());
-  await page.goto(base);
-  await page.waitForSelector('#songDisplay h3');
-  const years = JSON.parse(fs.readFileSync(path.join(repo, 'years.json')));
-  check('year bounds come from years.json',
-    await page.getAttribute('#yearFrom', 'min') === String(years[0]) &&
-    await page.getAttribute('#yearTo', 'max') === String(years[years.length - 1]));
-
-  const pick = async (from, to, top, skip) => {
-    await page.fill('#yearFrom', String(from)); await page.fill('#yearTo', String(to));
-    await page.fill('#topX', String(top)); await page.fill('#skipY', String(skip));
-    await page.click('#randomBtn');
-    return page.innerText('#songDisplay');
-  };
-  const ranks = new Set();
-  for (let i = 0; i < 40; i++) ranks.add(Number(/Rank (\d+)/.exec(await pick(years[0], years[years.length - 1], 20, 30))[1]));
-  check('ranks stay inside the skip/top window', Math.min(...ranks) >= 31 && Math.max(...ranks) <= 50, [...ranks].sort((a, b) => a - b).join(','));
-  check('2011 #7 is restored (missing from Billboard)', /F\*\*k You.*Rank 7 in 2011/s.test(await pick(2011, 2011, 1, 6)));
-  check('2016 #87 is restored (missing from Billboard)', /All The Way Up.*Rank 87 in 2016/s.test(await pick(2016, 2016, 1, 86)));
-  check('a reversed year range still works', /Rank \d+ in 202[45]/.test(await pick(2025, 2024, 5, 0)));
-  check('an empty range shows a message', /No songs match/.test(await pick(2024, 2024, 5, 100)));
-  await page.fill('#skipY', '0');
-  await page.selectOption('#preset', 'hard');
-  check('presets fill the fields', await page.inputValue('#topX') === '20' && await page.inputValue('#skipY') === '30');
-  const noKaraoke = JSON.parse(fs.readFileSync(path.join(repo, '2006.json'))).find((e) => !e.karaoke);
-  if (noKaraoke) {
-    const text = await pick(2006, 2006, 1, noKaraoke.rank - 1);
-    check('a song without karaoke shows its lyric video with a note', /No embeddable karaoke version/.test(text) &&
-      (await page.getAttribute('iframe', 'src')).includes(/v=([\w-]{11})/.exec(noKaraoke.lyricVideo)[1]));
-  }
-  const iframe = await page.$('iframe');
-  check('embeds send a referrer', iframe && await iframe.getAttribute('referrerpolicy') === 'strict-origin-when-cross-origin');
-  check('no page errors', errors.length === 0, errors.join('; '));
-  await page.close();
+function assert(ok, message) {
+  if (!ok) throw new Error(message);
 }
 
-async function runtimeFallback(browser, base) {
-  // Real videos: one that plays, one whose owner disabled embedding, one that was deleted.
-  const OK = 'dQw4w9WgXcQ'; const NO_EMBED = 'OndurWrYr1Y'; const GONE = 'ToOQd-i7z_Q';
-  const watch = (id) => id && `https://youtube.com/watch?v=${id}`;
-  const cases = [
-    ['karaoke blocked -> lyric video', { karaoke: NO_EMBED, lyricVideo: OK }, OK, /won't play on this site, so here is the lyric video/],
-    ['both blocked -> message and link', { karaoke: NO_EMBED, lyricVideo: GONE }, null, /videos won't play on this site/],
-    ['karaoke missing -> lyric video', { karaoke: null, lyricVideo: OK }, OK, /No embeddable karaoke version/],
-    ['plays normally', { karaoke: OK, lyricVideo: GONE }, OK, null],
-  ];
-  for (const [name, links, expectId, expectNote] of cases) {
-    const context = await browser.newContext();
-    const page = await context.newPage();
-    await page.route('**/years.json', (r) => r.fulfill({ json: [2006] }));
-    await page.route('**/2006.json', (r) => r.fulfill({ json: [{
-      rank: 1, songTitle: 'Test', title: 'Test Song', artist: 'Tester',
-      karaoke: watch(links.karaoke), lyricVideo: watch(links.lyricVideo),
-    }] }));
-    await page.goto(base);
-    await page.waitForSelector('#songDisplay h3');
-    await page.waitForTimeout(12000); // let the player report errors and the page react
-    const src = await page.getAttribute('iframe', 'src').catch(() => null);
-    const note = await page.textContent('.note').catch(() => null);
-    const idOk = expectId ? (src || '').includes(expectId) : src === null;
-    const noteOk = expectNote ? expectNote.test(note || '') : note === null;
-    check(`runtime fallback: ${name}`, idOk && noteOk, `iframe=${src && src.slice(30, 41)} note=${note}`);
-    await context.close();
+// Drives the page the way a person would.
+class Site {
+  constructor(page) { this.page = page; }
+
+  async ready() { await this.page.waitForSelector('#songDisplay h3'); }
+
+  async set({ from, to, top, skip, blind, mode }) {
+    const { page } = this;
+    await page.evaluate(() => { document.getElementById('settings').open = true; });
+    for (const [id, value] of Object.entries({ yearFrom: from, yearTo: to, topX: top, skipY: skip })) {
+      if (value !== undefined) { await page.fill(`#${id}`, String(value)); await page.dispatchEvent(`#${id}`, 'change'); }
+    }
+    if (blind !== undefined && blind !== await page.isChecked('#blind')) await page.click('.toggle-row');
+    if (mode) await page.click(`.segmented label:has(input[value="${mode}"])`);
   }
+
+  random() { return this.page.click('#randomBtn'); }
+
+  text() { return this.page.innerText('#songDisplay'); }
+
+  src() { return this.page.evaluate(() => document.querySelector('iframe')?.src || ''); }
+
+  progress() { return this.page.innerText('#progress'); }
+
+  async pick() { await this.random(); return this.text(); }
+}
+
+const id = (url) => /v=([\w-]{11})/.exec(url || '')?.[1];
+
+const tests = {
+  'blind mode shows no title and loads no player until Reveal': async (site) => {
+    await site.set({ from: 2024, to: 2024, top: 1, skip: 0 });
+    const text = await site.pick();
+    assert(/Mystery song/.test(text) && /rank 1 in 2024/.test(text), text);
+    assert(!text.includes(read('2024.json')[0].title), 'title leaked');
+    assert(await site.src() === '', 'player loaded before Reveal');
+    assert(/^0 of 1 /.test(await site.progress()), 'counted as played before Reveal');
+    await site.page.click('#revealBtn');
+    assert((await site.text()).includes(read('2024.json')[0].title), 'title missing after Reveal');
+    assert(/autoplay=1/.test(await site.src()), 'Reveal should start the video');
+    assert(/^1 of 1 /.test(await site.progress()), await site.progress());
+  },
+
+  'nothing autoplays on page load, only after a tap': async (site) => {
+    await site.set({ blind: false });
+    await site.page.reload();
+    await site.ready();
+    assert(await site.src() !== '' && !/autoplay/.test(await site.src()), await site.src());
+    await site.random();
+    assert(/autoplay=1/.test(await site.src()), await site.src());
+  },
+
+  'songs do not repeat until all have been played': async (site) => {
+    await site.set({ blind: false, from: 2012, to: 2012, top: 8, skip: 20 });
+    await site.page.click('#resetPlayed').catch(() => {});
+    const titles = [];
+    for (let i = 0; i < 8; i++) titles.push((await site.pick()).split('\n')[0]);
+    assert(new Set(titles).size === 8, `repeat within a round: ${titles}`);
+    assert(await site.progress() === '8 of 8 songs played', await site.progress());
+    const next = (await site.pick()).split('\n')[0];
+    assert(next !== titles[7], 'same song twice in a row across rounds');
+    assert(await site.progress() === '1 of 8 songs played', await site.progress());
+  },
+
+  'a hit that charted in two years counts once': async (site) => {
+    // "Lose Control" by Teddy Swims: 2024 #1 and 2025 #4.
+    const at = (y) => read(`${y}.json`).find((e) => e.title === 'Lose Control' && e.artist === 'Teddy Swims').rank;
+    assert(at(2024) === 1 && at(2025) <= 5, 'test data moved');
+    await site.set({ blind: false, from: 2024, to: 2024, top: 1, skip: 0 });
+    await site.random();
+    await site.set({ from: 2025, to: 2025, top: 1, skip: at(2025) - 1 });
+    assert(await site.progress() === '1 of 1 songs played', await site.progress());
+  },
+
+  'switching mode changes the song on screen': async (site) => {
+    const [song] = read('2025.json');
+    await site.set({ blind: false, from: 2025, to: 2025, top: 1, skip: 0 });
+    await site.random();
+    assert((await site.src()).includes(id(song.karaoke)), 'karaoke video expected');
+    await site.set({ mode: 'lyricVideo' });
+    assert((await site.src()).includes(id(song.lyricVideo)), 'lyric video expected');
+    assert((await site.text()).includes(song.title), 'song changed');
+  },
+
+  'settings survive a reload and "latest year" follows new years': async (site) => {
+    const { page } = site;
+    await page.route('**/years.json', (r) => r.fulfill({ json: years.slice(0, -1) }));
+    await page.reload(); await site.ready();
+    await site.set({ from: 2015, top: 7, skip: 3, blind: false, mode: 'lyricVideo' });
+    assert(await page.inputValue('#yearTo') === String(years.at(-2)), 'setup');
+    await page.unroute('**/years.json');
+    await page.reload(); await site.ready();
+    const values = await page.evaluate(() => ['yearFrom', 'yearTo', 'topX', 'skipY', 'preset']
+      .map((i) => document.getElementById(i).value).concat(document.getElementById('blind').checked,
+        document.querySelector('[name=mode]:checked').value).join());
+    assert(values === `2015,${years.at(-1)},7,3,custom,false,lyricVideo`, values);
+  },
+
+  'difficulty presets fill the fields and hand edits become Custom': async (site) => {
+    const { page } = site;
+    await page.evaluate(() => { document.getElementById('settings').open = true; });
+    await page.selectOption('#preset', 'hard');
+    assert(await page.inputValue('#topX') === '20' && await page.inputValue('#skipY') === '30', 'preset values');
+    assert(/Hard \(ranks 31–50\)/.test(await page.innerText('#settingsSummary')), await page.innerText('#settingsSummary'));
+    await site.set({ top: 3 });
+    assert(await page.inputValue('#preset') === 'custom', 'should be Custom');
+  },
+
+  'ranks, reversed ranges and out-of-range numbers': async (site) => {
+    await site.set({ blind: false, top: 20, skip: 30 });
+    for (let i = 0; i < 25; i++) {
+      const rank = Number(/Rank (\d+)/.exec(await site.pick())[1]);
+      assert(rank >= 31 && rank <= 50, `rank ${rank}`);
+    }
+    await site.set({ from: 2025, to: 2024, top: 5, skip: 0 });
+    assert(/Rank [1-5] in 202[45]/.test(await site.pick()), 'reversed range');
+    await site.set({ from: 1900, to: 1900, top: 0, skip: 500 });
+    assert(new RegExp(`Rank 100 in ${years[0]}`).test(await site.pick()), await site.text());
+  },
+
+  'songs missing from Billboard are restored': async (site) => {
+    await site.set({ blind: false, from: 2011, to: 2011, top: 1, skip: 6 });
+    assert(/F\*\*k You.*Rank 7 in 2011/s.test(await site.pick()), await site.text());
+    await site.set({ from: 2016, to: 2016, skip: 86 });
+    assert(/All The Way Up.*Rank 87 in 2016/s.test(await site.pick()), await site.text());
+  },
+
+  'a song without karaoke shows its lyric video with a note': async (site) => {
+    const [year, song] = years.flatMap((y) => read(`${y}.json`).map((e) => [y, e])).find(([, e]) => !e.karaoke) || [];
+    if (!song) return;
+    await site.set({ blind: false, from: year, to: year, top: 1, skip: song.rank - 1 });
+    assert(/No embeddable karaoke version/.test(await site.pick()), await site.text());
+    assert((await site.src()).includes(id(song.lyricVideo)), 'lyric video expected');
+  },
+
+  "the player meets YouTube's rules": async (site) => {
+    const { page } = site;
+    await site.set({ blind: false });
+    // The sideways phone is the one where the player starts off screen.
+    for (const viewport of [{ width: 320, height: 568 }, phone, { width: 844, height: 390 }, { width: 1280, height: 720 }]) {
+      await page.setViewportSize(viewport);
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await site.random();
+      const box = await page.evaluate(() => {
+        const r = document.querySelector('iframe').getBoundingClientRect();
+        const shown = Math.min(r.bottom, innerHeight) - Math.max(r.top, 0);
+        return { w: r.width, h: r.height, visible: shown / r.height, overflow: document.documentElement.scrollWidth - innerWidth };
+      });
+      const label = `${viewport.width}px: ${JSON.stringify(box)}`;
+      assert(box.w >= 200 && box.h >= 200, `smaller than 200x200 at ${label}`);
+      assert(box.visible > 0.5, `autoplaying while mostly off screen at ${label}`);
+      assert(box.overflow <= 0, `sideways scroll at ${label}`);
+    }
+    assert(await page.getAttribute('iframe', 'referrerpolicy') === 'strict-origin-when-cross-origin', 'no referrer');
+  },
+
+  'works with storage blocked': async (site) => {
+    await site.page.addInitScript(() => {
+      Object.defineProperty(window, 'localStorage', { get() { throw new Error('blocked'); } });
+    });
+    await site.page.reload(); await site.ready();
+    await site.random();
+    await site.page.click('#revealBtn');
+    assert(await site.src() !== '', 'no video');
+  },
+};
+
+// Real videos: one that plays, one whose owner disabled embedding, one that was deleted.
+const OK = 'dQw4w9WgXcQ'; const NO_EMBED = 'OndurWrYr1Y'; const GONE = 'ToOQd-i7z_Q';
+const fallbacks = {
+  'online: blocked karaoke switches to the lyric video': [{ karaoke: NO_EMBED, lyricVideo: OK }, OK, /won't play on this site, so here is the lyric video/],
+  'online: both blocked gives a message and a link': [{ karaoke: NO_EMBED, lyricVideo: GONE }, null, /videos won't play on this site/],
+  'online: a playable video stays': [{ karaoke: OK, lyricVideo: GONE }, OK, null],
+};
+
+async function fallbackTest(site, [links, expectId, expectNote]) {
+  const { page } = site;
+  const watch = (v) => `https://youtube.com/watch?v=${v}`;
+  await page.route('**/years.json', (r) => r.fulfill({ json: [2006] }));
+  await page.route('**/2006.json', (r) => r.fulfill({ json: [{
+    rank: 1, title: 'Test Song', artist: 'Tester', karaoke: watch(links.karaoke), lyricVideo: watch(links.lyricVideo),
+  }] }));
+  await page.reload(); await site.ready();
+  await page.click('#revealBtn');
+  await page.waitForTimeout(12000); // let the player report errors and the page react
+  const src = await site.src();
+  const note = await page.evaluate(() => document.querySelector('.note')?.textContent || null);
+  assert(expectId ? src.includes(expectId) : src === '', `iframe ${src}`);
+  assert(expectNote ? expectNote.test(note || '') : note === null, `note ${note}`);
 }
 
 (async () => {
   const server = await serve();
   const base = `http://localhost:${server.address().port}/`;
   const browser = await chromium.launch();
-  try {
-    await pageLogic(browser, base);
-    if (online) await runtimeFallback(browser, base);
-  } finally {
-    await browser.close();
-    server.close();
-  }
-  console.log(failures ? `${failures} failed` : 'all passed');
+  const all = Object.entries(tests).map(([name, fn]) => [name, fn, false]);
+  if (online) Object.entries(fallbacks).forEach(([name, spec]) => all.push([name, (site) => fallbackTest(site, spec), true]));
+
+  let failures = 0;
+  const run = async ([name, fn, real]) => {
+    const context = await browser.newContext({ viewport: phone });
+    const page = await context.newPage();
+    page.setDefaultTimeout(10000);
+    const errors = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    if (!real) await page.route(/youtube\.com/, (r) => r.abort());
+    try {
+      await page.goto(base);
+      const site = new Site(page);
+      await site.ready();
+      await fn(site);
+      assert(!errors.length, `page errors: ${errors.join('; ')}`);
+      console.log(`ok   ${name}`);
+    } catch (e) {
+      failures += 1;
+      console.log(`FAIL ${name}\n     ${e.message.split('\n')[0]}`);
+    }
+    await context.close();
+  };
+  const queue = [...all];
+  await Promise.all(Array.from({ length: 4 }, async () => { while (queue.length) await run(queue.shift()); }));
+  await browser.close();
+  server.close();
+  console.log(failures ? `${failures} of ${all.length} failed` : `all ${all.length} passed`);
   process.exit(failures ? 1 : 0);
 })();

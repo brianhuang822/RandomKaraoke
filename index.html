@@ -4,53 +4,70 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Random Karaoke</title>
+    <meta name="description" content="Blind karaoke: get a random Billboard Year-End Hot 100 song, reveal it, and sing. Free, no sign-up.">
+    <meta name="theme-color" content="#0f0f1a">
+    <meta property="og:title" content="Random Karaoke">
+    <meta property="og:description" content="Blind karaoke: get a random Billboard hit, reveal it, and sing.">
+    <meta property="og:type" content="website">
+    <meta property="og:url" content="https://brianhuang822.github.io/RandomKaraoke/">
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎤</text></svg>">
     <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <h1>Random Karaoke</h1>
-<p class="subtitle">Randomly pick a Billboard Hot 100 song. Use Lyric Video mode for song guessing or Karaoke for singing.</p>
-<div class="controls">
-    <div class="control-group row">
-        <div class="field">
-            <label for="yearFrom">Year From</label>
-            <input type="number" id="yearFrom" min="2006" value="2006">
-        </div>
-        <div class="field">
-            <label for="yearTo">Year To</label>
-            <input type="number" id="yearTo" min="2006" value="2025">
-        </div>
-    </div>
-    <div class="control-group row">
-        <div class="field">
-            <label for="topX">Top X Songs</label>
-            <input type="number" id="topX" min="1" max="100" value="5">
-        </div>
-        <div class="field">
-            <label for="skipY">Skip Top Y</label>
-            <input type="number" id="skipY" min="0" max="100" value="0">
-        </div>
-    </div>
-    <div class="field">
-        <label for="preset">Preset</label>
-        <select id="preset">
-            <option value="beginner">Beginner</option>
-            <option value="easy">Easy</option>
-            <option value="medium">Medium</option>
-            <option value="hard">Hard</option>
-            <option value="extraHard">Extra Hard</option>
-            <option value="songGuru">Song Guru</option>
-        </select>
-    </div>
-    <div class="toggle-row">
-        <label class="switch">
-            <input type="checkbox" id="videoType" checked>
-            <span class="slider"></span>
+<p class="subtitle">Get a random Billboard hit and sing it.</p>
+
+<main>
+    <div class="controls">
+        <fieldset class="segmented">
+            <legend class="visually-hidden">Video type</legend>
+            <label><input type="radio" name="mode" value="karaoke" checked><span>Karaoke</span></label>
+            <label><input type="radio" name="mode" value="lyricVideo"><span>Lyric video</span></label>
+        </fieldset>
+        <label class="toggle-row" for="blind">
+            <span>
+                <span class="toggle-title">Blind mode</span>
+                <span class="toggle-hint">Keep the song secret until you tap Reveal</span>
+            </span>
+            <span class="switch">
+                <input type="checkbox" id="blind" role="switch" checked>
+                <span class="slider"></span>
+            </span>
         </label>
-        <span id="videoMode">Karaoke Mode</span>
+        <button id="randomBtn" type="button">Random Song</button>
+        <p class="progress"><span id="progress"></span> <button id="resetPlayed" type="button" class="link" hidden>Start over</button></p>
     </div>
-    <button id="randomBtn">Random Song</button>
-</div>
-<div id="songDisplay"></div>
+
+    <div id="songDisplay" aria-live="polite"></div>
+
+    <details id="settings" class="controls">
+        <summary>Songs: <span id="settingsSummary"></span></summary>
+        <div class="control-group row">
+            <div class="field">
+                <label for="yearFrom">From year</label>
+                <input type="number" id="yearFrom" inputmode="numeric">
+            </div>
+            <div class="field">
+                <label for="yearTo">To year</label>
+                <input type="number" id="yearTo" inputmode="numeric">
+            </div>
+        </div>
+        <div class="field">
+            <label for="preset">Difficulty</label>
+            <select id="preset"></select>
+        </div>
+        <div class="control-group row">
+            <div class="field">
+                <label for="topX">Songs per year</label>
+                <input type="number" id="topX" inputmode="numeric" min="1" max="100">
+            </div>
+            <div class="field">
+                <label for="skipY">Skip the top</label>
+                <input type="number" id="skipY" inputmode="numeric" min="0" max="99">
+            </div>
+        </div>
+    </details>
+</main>
 <script src="app.js"></script>
 </body>
 </html>
