@@ -18,6 +18,19 @@ and plays a YouTube lyric video (guessing mode) or karaoke video (singing mode).
 - `.github/workflows/refresh-songs.yml`: monthly refresh. Runs the offline tests, then `main.py`,
   then commits to `main`.
 
+## The site's behaviour
+
+- **Blind mode** (on by default) shows only rank and year until Reveal. The player isn't loaded before
+  that. Don't "improve" this by covering or hiding a playing video: YouTube forbids overlays on its
+  player, so an audio-only guessing mode isn't possible with embeds.
+- **Autoplay** only follows a tap, and only with the player mostly on screen; the player is never
+  smaller than 200x200. These are YouTube's rules too:
+  https://developers.google.com/youtube/terms/required-minimum-functionality
+- **No repeats** until every song in the current selection has been revealed. Songs are identified by
+  title + main artist, because hits often chart in two years.
+- Settings and played songs live in `localStorage` (`randomKaraoke.*`), and the page must work when
+  storage is blocked. "To year" is stored as `null` when it is the latest year, so new years join in.
+
 ## Updating song data
 
 Never commit data you haven't reviewed. A full update:
@@ -29,6 +42,8 @@ python main.py                        # ~4 min: re-checks every link, re-searche
 python tools/compare_links.py         # read the old/new titles of every changed link
 python tools/audit_links.py           # must report every link at oEmbed 200, ranks contiguous
 ```
+
+To go faster, run separate `--years` ranges side by side (three at once has been fine).
 
 `python main.py --repick` re-searches every song (~40 min) and switches only to clearly better
 videos. Use it after changing the scoring rules, then review the changes as above.
@@ -56,11 +71,14 @@ check that a deliberately broken rule makes some test fail.
 - **Right type, ranked first.** A lyric video always outranks a music video, and a karaoke track
   always outranks an instrumental, however popular the other is. A bare "karaoke" earns full credit
   only with track-style wording ("(Karaoke Version)", "- Karaoke", "[Karaoke]") or a
-  karaoke/instrumental channel, because "Vinny Karaoke 'I'm a Flirt'" is a person singing.
+  karaoke/instrumental channel, because "Vinny Karaoke 'I'm a Flirt'" is a person singing. Uploads on
+  auto-generated "- Topic" channels rank like instrumentals: they are audio over a still album cover,
+  so there are no lyrics to read. Search often hides the "- Topic" suffix; only oEmbed shows it, so
+  `pick()` re-judges each candidate on the oEmbed channel name.
 - **Then quality:** the artist's own channel or VEVO, view count and verified channel (search
   results only), a length near the typical length among matches, and penalties for covers,
   remixes, loops, sped-up, one-part duets ("you sing as Rumi"), multi-key videos, "lyrics in
-  description", and Taylor's Version re-recordings.
+  description", another key ("Lower"), acoustic/piano versions, and Taylor's Version re-recordings.
 - **Stability.** A good stored link is kept without searching. A working link is replaced only by a
   better type of video, or by the same type scoring `MARGIN` higher. Popularity counts only when
   both videos have view data.

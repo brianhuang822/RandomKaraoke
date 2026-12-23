@@ -67,6 +67,13 @@ class RightSong(unittest.TestCase):
         self.assertTrue(fit("T.I. - What You Know Lyrics", Song(47, "What You Know", "T.I."), "lyricVideo").artist)
         self.assertTrue(fit("TI - What You Know (Karaoke)", Song(47, "What You Know", "T.I."), "karaoke").artist)
 
+    def test_artist_vevo_channel_counts_as_the_artist(self):
+        # The title doesn't name the band, and oEmbed glues the channel name together.
+        enemy = Song(15, "Enemy", "Imagine Dragons X JID")
+        title = "Enemy (from the series Arcane League of Legends/Lyric Video)"
+        self.assertTrue(fit(title, enemy, "lyricVideo", channel="ImagineDragonsVEVO").good())
+        self.assertFalse(fit(title, enemy, "lyricVideo", channel="SomeoneElseVEVO").artist)
+
     def test_artist_credits_are_split(self):
         self.assertEqual(Song(49, "I'm A Flirt", "R. Kelly Or Bow Wow (Featuring T.I. & T-Pain)").artists,
                          ["R. Kelly", "Bow Wow", "T.I.", "T-Pain"])
@@ -144,6 +151,26 @@ class RightKindOfVideo(unittest.TestCase):
             with self.subTest(title=title):
                 self.assertEqual(fit(title, song, "karaoke", channel=channel).keyword, 4)
 
+    def test_audio_only_topic_uploads_rank_like_instrumentals(self):
+        # YouTube's auto-generated "- Topic" channels show a still album cover: no lyrics to sing from.
+        song = Song(52, "U And Dat", "E-40 Featuring T-Pain & Kandi Girl")
+        title = "U and Dat (In the Style of E-40 - T-Pain - Kandi Girl) (Karaoke Version)"
+        self.assertEqual(fit(title, song, "karaoke", channel="Off The Record Karaoke - Topic").keyword, 2)
+        self.assertEqual(fit(title, song, "karaoke", channel="Off The Record Karaoke").keyword, 4)
+
+    def test_other_key_or_arrangement_is_replaced_by_the_normal_version(self):
+        song = Song(85, "Mr. Know It All", "Teddy Swims")
+        normal = fit("Teddy Swims - Mr. Know It All (Karaoke Version)", song, "karaoke")
+        for title in ("Teddy Swims - Mr. Know It All - Karaoke Instrumental - Lower",
+                      "Teddy Swims - Mr. Know It All (Acoustic Karaoke)",
+                      "Teddy Swims - Mr. Know It All (Piano Karaoke)"):
+            with self.subTest(title=title):
+                other = fit(title, song, "karaoke")
+                self.assertFalse(other.good())  # so the next run looks for something better...
+                self.assertGreaterEqual(normal.base - other.base, m.MARGIN)  # ...and may switch to it
+        # Words in the song's own title don't count.
+        self.assertTrue(fit("Creed - Higher (Karaoke Version)", Song(1, "Higher", "Creed"), "karaoke").good())
+
     def test_people_singing_karaoke_do_not(self):
         # A bare "karaoke" on a personal channel is usually someone singing, not a track.
         self.assertEqual(fit('Vinny Karaoke "I\'m a Flirt" R Kelly', Song(49, "I'm A Flirt", "R. Kelly"),
@@ -169,7 +196,7 @@ class Ranking(unittest.TestCase):
                           channel="GloRillaVEVO", view_count=20_000_000, channel_is_verified=True)
         fan_lyrics = fit("GloRilla - WHATCHU KNO ABOUT ME ft  Sexyy Red(Lyrics)", song, "lyricVideo",
                          channel="NeW GeN X", view_count=800)
-        ranked = m.by_score({"mv": (music_video, {"id": "mv"}), "fan": (fan_lyrics, {"id": "fan"})})
+        ranked = m.by_score({"mv": (music_video, {"id": "mv"}), "fan": (fan_lyrics, {"id": "fan"})}, "lyricVideo")
         self.assertEqual(ranked[0][1]["id"], "fan")
 
     def test_artist_channel_lyric_video_beats_fan_upload(self):
@@ -188,7 +215,7 @@ class Ranking(unittest.TestCase):
         scored = {str(i): (fit(f"Sabrina Carpenter - Espresso (Karaoke Version) {i}", song, "karaoke", duration=d),
                            {"id": str(i), "duration": d})
                   for i, d in enumerate((175, 178, 180, 182, 420))}
-        self.assertEqual(m.by_score(scored)[-1][1]["duration"], 420)
+        self.assertEqual(m.by_score(scored, "karaoke")[-1][1]["duration"], 420)
 
     def test_popularity(self):
         song = Song(1, "Espresso", "Sabrina Carpenter")
@@ -203,10 +230,10 @@ class PickDecisions(unittest.TestCase):
     """pick() with fake search and oEmbed: when a stored link is kept or replaced."""
     song = Song(1, "Espresso", "Sabrina Carpenter")
 
-    def run_pick(self, stored_title, results, repick=True, kind="karaoke"):
+    def run_pick(self, stored_title, results, repick=True, kind="karaoke", oembed_channels={}):
         catalog = {"old00000000": {"id": "old00000000", "title": stored_title, "channel": "Old Channel"}}
         for r in results:
-            catalog[r["id"]] = {"id": r["id"], "title": r["title"], "channel": r.get("channel", "")}
+            catalog[r["id"]] = {"id": r["id"], "title": r["title"], "channel": oembed_channels.get(r["id"], r.get("channel", ""))}
         with mock.patch.object(m, "search", lambda q: results), \
                 mock.patch.object(m, "oembed", lambda vid: catalog.get(vid)):
             return m.pick(self.song, kind, m.WATCH + "old00000000", repick=repick)
@@ -238,6 +265,15 @@ class PickDecisions(unittest.TestCase):
                                      [self.result("new00000000", "Sabrina Carpenter - Espresso (Instrumental)",
                                                   view_count=50_000_000, channel_is_verified=True)])
         self.assertEqual(note, "kept")
+
+    def test_audio_only_channel_is_recognised_from_oembed(self):
+        # Search names the channel "Taylor Swift"; only oEmbed says "Taylor Swift - Topic".
+        title = "Sabrina Carpenter - Espresso (Karaoke Version)"
+        url, fit_, _ = self.run_pick("Something else entirely", [
+            self.result("topic000000", title, channel="Sabrina Carpenter", view_count=5_000_000),
+            self.result("lyrics00000", title, channel="Zoom Karaoke", view_count=2_000)],
+            oembed_channels={"topic000000": "Sabrina Carpenter - Topic"})
+        self.assertEqual((url, fit_.keyword), (m.WATCH + "lyrics00000", 4))
 
     def test_broken_link_is_replaced_and_hopeless_one_dropped(self):
         results = [self.result("new00000000", "Sabrina Carpenter - Espresso (Karaoke Version)")]

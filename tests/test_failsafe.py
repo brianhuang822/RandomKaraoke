@@ -5,6 +5,8 @@ faked, and checks the file is left byte-for-byte unchanged. Offline.
 
     python -m unittest discover tests
 """
+import contextlib
+import io
 import json
 import os
 import shutil
@@ -46,6 +48,9 @@ class FailClosed(unittest.TestCase):
         with open(self.path, "rb") as f:
             self.before = f.read()
         m._oembed_cache.clear()
+        quiet = contextlib.redirect_stdout(io.StringIO())  # a faked outage logs every song
+        quiet.__enter__()
+        self.addCleanup(quiet.__exit__, None, None, None)
         self.patches = [mock.patch.object(m, "ROOT", self.dir),
                         mock.patch.object(m.time, "sleep", lambda s: None),
                         mock.patch.object(m.billboard, "ChartData", chart_from_file())]
