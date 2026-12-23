@@ -48,6 +48,9 @@ MISSING_FROM_BILLBOARD = {
 # "- Karaoke", "[Karaoke]", "... karaoke" at the end) or a karaoke/instrumental channel.
 TRACK_KARAOKE = re.compile(r"(?:[(\[|:\-\u2013\u3010]|\bhd)\s*karaoke|karaoke\s*(?:version|instrumental|track|video|"
                            r"with\b|w/|con\b|lyrics|songs?\b|hd\b|\d|\+|[)\]|:/\-\u2013\u3010\u3011\u266a\u266c]|$)")
+# YouTube's auto-generated "<label> - Topic" channels: audio over a still album cover, so a
+# "karaoke version" there has no lyrics on screen. (Checked: all 31 such picks were still images.)
+AUDIO_ONLY_CHANNEL = re.compile(r" - topic$")
 KARAOKE_CHANNEL = re.compile(r"kara|videoke|\bsing\b|sing2|instrumental|backing|minus ?one")
 
 KINDS = {
@@ -74,7 +77,8 @@ JUNK = re.compile(r"\b(cover|covers|reaction|live|remix|sped up|slowed|reverb|ni
 ONE_PART = re.compile(r"\b(you sing|sing as|you as|part only|male part|female part|duet with you|without (?:male|female))\b")
 # Several keys stitched into one video ("Lower Higher Female & Original Key"): awkward to sing along to.
 MULTI_KEY = re.compile(r"\b(lower higher|higher lower|all keys|every key|\d+ keys)\b")
-MINOR = re.compile(r"\b(part only|male part|female part|male key|female key|lower key|higher key|key of|"
+# Another key, arrangement or recording: singable, but the version people know is better.
+MINOR = re.compile(r"\b(part only|male part|female part|male key|female key|lower|higher|key of|"
                    r"acoustic|piano|guitar|taylors version)\b")  # Taylor's Version: a later re-recording
 STOP = {"the", "a", "an", "and", "of", "ft", "feat", "featuring", "with", "x", "vs"}
 
@@ -178,7 +182,10 @@ def score(video, song, kind):
     if coverage(song.core, title_words) < 0.75 and compact_title not in title_words:
         return None
     words = set(norm(f"{title} {video.get('channel') or ''}").split())
-    artist_ok = any(credits(a, words) for a in song.artists)
+    channel = norm(video.get("channel") or "").replace(" ", "")
+    from_artist = any(len(c) >= 3 and c in channel for c in (norm(a).replace(" ", "") for a in song.artists))
+    # "ImagineDragonsVEVO" credits the artist even when the title doesn't.
+    artist_ok = any(credits(a, words) for a in song.artists) or (from_artist and channel.endswith("vevo"))
 
     rest = f" {norm(title)} "
     for name in [song.title, " ".join(song.core)] + song.artists:
@@ -190,6 +197,8 @@ def score(video, song, kind):
     if kind == "karaoke" and keyword == 4 and not (TRACK_KARAOKE.search(fold(title))
                                                    or KARAOKE_CHANNEL.search(fold(video.get("channel") or ""))):
         keyword = 2  # probably someone singing, not a backing track
+    if kind == "karaoke" and keyword == 4 and AUDIO_ONLY_CHANNEL.search(fold(video.get("channel") or "")):
+        keyword = 2  # nothing to read along to: no better than an instrumental
     avoided = bool(spec["avoid"] and re.search(spec["avoid"], rest))
     junk = bool(JUNK.search(rest))
     s = (4 if artist_ok else 0) + keyword
@@ -198,7 +207,7 @@ def score(video, song, kind):
     if junk:
         s -= 5
     if MINOR.search(rest):
-        s -= 1
+        s -= 2  # enough to look for, and switch to, a normal version
     if ONE_PART.search(rest):
         s -= 3
     if MULTI_KEY.search(f"{rest} {norm(video.get('channel') or '')}"):
@@ -220,9 +229,6 @@ def score(video, song, kind):
         s += 1
     else:
         s -= 2
-    channel = video.get("channel") or ""
-    from_artist = any(len(c) >= 3 and c in norm(channel).replace(" ", "")
-                      for c in (norm(a).replace(" ", "") for a in song.artists))
     if keyword and from_artist:
         s += 2  # the artist's own lyric video (or official karaoke video) is the best there is
     elif kind == "lyricVideo" and "official" in rest:
@@ -310,8 +316,8 @@ def judge_existing(url, song, kind):
     return score(meta, song, kind), meta
 
 
-def by_score(scored):
-    """Rank (Fit, video) pairs, docking videos whose length is far from the typical one.
+def by_score(scored, kind):
+    """Rank acceptable (Fit, video) pairs, docking videos whose length is far from the typical one.
 
     Among uploads that match the song, most share the song's real length; one that
     is much longer or shorter is usually an extended mix, a clip or a compilation."""
@@ -319,6 +325,8 @@ def by_score(scored):
     typical = lengths[len(lengths) // 2] if len(lengths) >= 3 else None
     ranked = []
     for fit, video in scored.values():
+        if not fit.acceptable(kind):
+            continue
         d = video.get("duration")
         if typical and d and abs(d - typical) > 0.35 * typical:
             fit = replace(fit, score=fit.score - 3)
@@ -354,17 +362,26 @@ def pick(song, kind, old_url, exclude=None, repick=False):
                 if fit is not None and fit.acceptable(kind):
                     scored[video["id"]] = (fit, video)
         best = None
-        for fit, video in by_score(scored):
-            if video["id"] == (old_meta or {}).get("id") or oembed(video["id"]):
-                best = (fit, video)
-                break
+        ranked = by_score(scored, kind)
+        while ranked and not best:
+            fit, video = ranked.pop(0)
+            meta = oembed(video["id"])
+            if not meta:
+                continue
+            if meta["channel"] != video["channel"]:
+                # Search hides the "- Topic" suffix of audio-only channels; judge on the real name.
+                video = {**video, "channel": meta["channel"]}
+                scored[video["id"]] = (score(video, song, kind), video)
+                ranked = by_score(scored, kind)
+                continue
+            best = (fit, video)
         if best and best[0].good():
             break
 
     seen_old = False
     if old_usable:
         # Judge the stored link on the same evidence as the new one when the search saw it.
-        for fit, video in by_score(scored):
+        for fit, video in by_score(scored, kind):
             if video["id"] == old_meta["id"]:
                 old_fit, seen_old = fit, True
                 break

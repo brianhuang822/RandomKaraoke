@@ -27,7 +27,7 @@ h1 {
 }
 
 .subtitle {
-  color: #888;
+  color: #a0a0b0;
   font-size: 0.9rem;
   text-align: center;
   max-width: 500px;
@@ -39,8 +39,6 @@ h1 {
   background: #1a1a2e;
   border-radius: 16px;
   padding: 24px;
-  width: 100%;
-  max-width: 520px;
   display: flex;
   flex-direction: column;
   gap: 16px;
@@ -73,7 +71,7 @@ label {
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.05em;
-  color: #999;
+  color: #a0a0b0;
 }
 
 input[type="number"],
@@ -99,20 +97,86 @@ select {
   cursor: pointer;
 }
 
-/* Toggle switch */
+main {
+  width: 100%;
+  max-width: 520px;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+/* Karaoke | Lyric video */
+.segmented {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid #333;
+  border-radius: 10px;
+  background: #12121e;
+}
+
+.segmented label {
+  position: relative;
+  text-transform: none;
+  letter-spacing: 0;
+  cursor: pointer;
+}
+
+.segmented input {
+  position: absolute;
+  opacity: 0;
+}
+
+.segmented span {
+  display: block;
+  padding: 10px;
+  border-radius: 7px;
+  text-align: center;
+  font-size: 0.95rem;
+  color: #bbb;
+}
+
+.segmented input:checked + span {
+  background: #5a6fd8;
+  color: #fff;
+}
+
+.segmented input:focus-visible + span,
+.switch input:focus-visible + .slider,
+button:focus-visible,
+summary:focus-visible,
+a:focus-visible {
+  outline: 2px solid #b3bfff;
+  outline-offset: 2px;
+}
+
+/* Blind mode switch */
 .toggle-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+  text-transform: none;
+  letter-spacing: 0;
+  cursor: pointer;
 }
 
-.toggle-label {
-  font-size: 0.85rem;
-  color: #ccc;
-  display: flex;
-  align-items: center;
-  gap: 8px;
+.toggle-title {
+  display: block;
+  font-size: 0.95rem;
+  color: #e0e0e0;
+}
+
+.toggle-hint {
+  font-size: 0.8rem;
+  font-weight: 400;
+  color: #a0a0b0;
 }
 
 .switch {
@@ -157,13 +221,6 @@ select {
   transform: translateX(22px);
 }
 
-#videoMode {
-  font-weight: 600;
-  font-size: 0.85rem;
-  color: #667eea;
-  white-space: nowrap;
-}
-
 button#randomBtn {
   width: 100%;
   padding: 14px;
@@ -188,9 +245,7 @@ button#randomBtn:active {
 
 /* Song display */
 #songDisplay {
-  margin-top: 24px;
-  width: 100%;
-  max-width: 520px;
+  margin: 24px 0;
   text-align: center;
 }
 
@@ -202,7 +257,7 @@ button#randomBtn:active {
 
 #songDisplay h3 {
   font-size: 0.85rem;
-  color: #888;
+  color: #a0a0b0;
   font-weight: 400;
   margin-bottom: 16px;
 }
@@ -211,7 +266,8 @@ button#randomBtn:active {
 .video-wrapper {
   position: relative;
   width: 100%;
-  padding-bottom: 56.25%; /* 16:9 */
+  aspect-ratio: 16 / 9;
+  min-height: 200px; /* YouTube's minimum player size */
   border-radius: 12px;
   overflow: hidden;
   background: #000;
@@ -287,4 +343,59 @@ button#randomBtn:disabled {
 
 #songDisplay .watch-link:hover {
   text-decoration: underline;
+}
+
+#songDisplay h2:focus {
+  outline: none; /* focused by script so screen readers announce the song */
+}
+
+.mystery {
+  padding: 28px 24px;
+  border: 1px dashed #4a4a6a;
+  border-radius: 16px;
+}
+
+button.secondary {
+  padding: 14px 28px;
+  font-size: 1rem;
+  font-weight: 600;
+  color: #fff;
+  background: #2f3560;
+  border: 1px solid #5a6fd8;
+  border-radius: 10px;
+  cursor: pointer;
+}
+
+button.secondary:hover {
+  background: #3b4378;
+}
+
+.progress {
+  min-height: 1.2em;
+  text-align: center;
+  font-size: 0.8rem;
+  color: #a0a0b0;
+}
+
+button.link {
+  border: none;
+  background: none;
+  color: #9fb0ff;
+  font-size: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+details.controls {
+  display: block;
+}
+
+details.controls > :not(summary) {
+  margin-top: 16px;
+}
+
+summary {
+  cursor: pointer;
+  font-size: 0.9rem;
+  color: #ccc;
 }

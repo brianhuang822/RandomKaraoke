@@ -3,6 +3,13 @@ Link: https://brianhuang822.github.io/RandomKaraoke/
 
 Saw on a tiktok page where people are doing blind koraoke challenge. This helps randomize song based on billboard. You can also do lyric video for guessing songs as well as we just normal karaoke as well!
 
+## How to play
+
+1. Tap **Random Song**. In blind mode you only see the song's rank and year.
+2. Tap **Reveal & play** and sing.
+
+Songs don't repeat until you've played them all. Open **Songs** to choose years and difficulty; your choices are remembered on that device.
+
 ## Updating the song data
 
 Each `<year>.json` holds Billboard's Year-End Hot 100 for that year, with a YouTube lyric video and karaoke video per song. `years.json` lists the available years and is what the site loads.
