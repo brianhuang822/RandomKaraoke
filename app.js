@@ -68,12 +68,13 @@ document.addEventListener('DOMContentLoaded', () => {
   const bad = storedSet('bad'); // ids of videos marked as bad on this device
 
   const party = new Party(store); // see party.js
-  let turn = null; // the performance on screen: { player, stars }, stars 0 until scored
+  let turn = null; // the turn on screen, once revealed
   const scoreBox = el('div', { className: 'score' }); // redrawn by itself, so scoring never restarts the video
 
   // ---- settings ----
 
-  const mode = () => modeInputs.find((input) => input.checked).value;
+  const mode = () => modeInputs.find((input) => input.checked).value; // karaoke, lyricVideo or guess
+  const guessing = () => mode() === 'guess';
 
   function number(input, fallback, min, max) {
     const n = parseInt(input.value, 10);
@@ -92,6 +93,7 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   function settingsChanged() {
+    $('blindRow').hidden = guessing(); // guessing is always blind
     const { from, to, top, skip } = readSettings();
     const preset = Object.keys(PRESETS).find((name) => PRESETS[name][1] === top && PRESETS[name][2] === skip) || 'custom';
     presetSelect.value = preset;
@@ -167,13 +169,19 @@ document.addEventListener('DOMContentLoaded', () => {
     revealed = false;
     justMarked = null;
     turn = null;
-    if (blindInput.checked) showMystery(tapped);
+    showCard(tapped);
+  }
+
+  // The song picked but not yet revealed.
+  function showCard(tapped) {
+    if (guessing()) showGuessCard(tapped);
+    else if (blindInput.checked) showMystery(tapped);
     else reveal(tapped);
   }
 
   function reveal(tapped) {
     revealed = true;
-    turn = party.current && { player: party.current, stars: 0 };
+    turn = party.newTurn();
     played.add(current.key);
     store.set('played', [...played]);
     showProgress();
@@ -189,14 +197,28 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // Blind mode: YouTube doesn't allow covering its player, so there is no player until Reveal.
   function showMystery(tapped) {
-    showing += 1;
-    const button = el('button', { type: 'button', id: 'revealBtn', className: 'secondary', textContent: 'Reveal & play' });
-    button.addEventListener('click', () => reveal(true));
-    songDisplay.replaceChildren(el('div', { className: 'mystery' }, [
+    showCover(tapped, 'Reveal & play', [
       el('h2', { textContent: party.current ? `Mystery song for ${party.current.name}` : 'Mystery song' }),
       el('h3', { textContent: `Hint: rank ${current.rank} in ${current.year}` }),
-      button,
-    ]));
+    ]);
+  }
+
+  // Guessing by ear: one person hosts and is the only one to see the screen, where YouTube's player
+  // runs in full view. Music services' previews aren't an option: their terms rule out games.
+  function showGuessCard(tapped) {
+    const host = party.current ? `${party.current.name}, you host` : 'Host';
+    showCover(tapped, 'Play the song', [
+      el('h2', { textContent: 'Guess the song' }),
+      el('p', { textContent: `${host}: keep this screen to yourself. Everyone else listens and calls out the title.` }),
+      el('h3', { textContent: `Hint to read out: number ${current.rank} in ${current.year}` }),
+    ]);
+  }
+
+  function showCover(tapped, action, content) {
+    showing += 1;
+    const button = el('button', { type: 'button', id: 'revealBtn', className: 'secondary', textContent: action });
+    button.addEventListener('click', () => reveal(true));
+    songDisplay.replaceChildren(el('div', { className: 'mystery' }, [...content, button]));
     if (tapped) {
       button.scrollIntoView({ block: 'nearest' });
       button.focus({ preventScroll: true });
@@ -205,7 +227,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // The current song in the chosen mode, or its other video when that one is missing or won't play.
   function playSong(tapped) {
-    const wanted = mode();
+    const wanted = guessing() ? 'lyricVideo' : mode(); // guess from the original recording
     const other = wanted === 'karaoke' ? 'lyricVideo' : 'karaoke';
     const videos = [wanted, other]
       .map((kind) => ({ kind, id: videoId(current.song[kind]) }))
@@ -344,21 +366,27 @@ document.addEventListener('DOMContentLoaded', () => {
 
   const count = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
-  function drawParty() {
-    const { players, current: up, next } = party;
+  // "Ana is up, then Ben"
+  function drawTurn() {
+    const { current: up, next } = party;
     const banner = $('turn');
     banner.hidden = !up;
     if (up) {
       const skip = el('button', { type: 'button', className: 'link', id: 'skipTurn', textContent: 'Skip' });
       skip.addEventListener('click', skipTurn);
-      banner.replaceChildren(el('strong', { textContent: up.name }), next === up ? ' is up' : ` is up, then ${next.name} `,
+      const role = guessing() ? 'hosts' : 'is up';
+      banner.replaceChildren(el('strong', { textContent: up.name }), next === up ? ` ${role}` : ` ${role}, then ${next.name} `,
         ...(next === up ? [] : [skip]));
     }
+  }
 
-    const started = players.some((p) => p.songs);
+  function drawParty() {
+    const { players } = party;
+    drawTurn();
+    const started = players.some((p) => p.songs || p.points);
     const leaders = party.ranking().filter(({ place }) => place === 1).map(({ player }) => player);
     let summary = 'take turns and keep score';
-    if (up) summary = count(players.length, 'player');
+    if (players.length) summary = count(players.length, 'player');
     if (started) {
       const lead = count(leaders[0].points, 'point');
       summary += leaders.length > 1 ? ` · tied at ${lead}` : ` · ${leaders[0].name} leads with ${lead}`;
@@ -375,53 +403,91 @@ document.addEventListener('DOMContentLoaded', () => {
       ]);
     }));
 
-    if (current && !revealed) showMystery(false); // it names the singer
+    if (current && !revealed) showCard(false); // it names whose turn it is
     drawScore();
   }
 
-  const tally = ({ points, songs }) => (songs ? `${count(points, 'point')}, ${count(songs, 'song')}` : 'no songs yet');
+  const tally = ({ points, songs }) => {
+    if (songs) return `${count(points, 'point')}, ${count(songs, 'song')}`;
+    return points ? count(points, 'point') : 'no points yet';
+  };
 
-  // Under the video: rate the singer, then go straight to the next one.
+  // Under the video: rate the singer or tick who guessed it, then go straight to the next song.
   function drawScore() {
-    if (!turn) {
-      scoreBox.replaceChildren();
-      return;
-    }
+    scoreBox.replaceChildren(...(turn ? [...(guessing() ? guessRow() : starRow()), turn.done && nextButton()] : []).filter(Boolean));
+  }
+
+  function nextButton() {
+    const next = el('button', {
+      type: 'button',
+      className: 'secondary',
+      id: 'nextBtn',
+      textContent: `Next song: ${party.current.name}${guessing() ? ' hosts' : ''}`,
+    });
+    next.addEventListener('click', () => randomSong(true));
+    return next;
+  }
+
+  // After an answer the row is drawn anew, so put the keyboard on the way forward.
+  function answered() {
+    drawParty();
+    const next = $('nextBtn');
+    next.scrollIntoView({ block: 'nearest' });
+    next.focus({ preventScroll: true });
+  }
+
+  function guessRow() {
+    const guessers = party.players.filter((p) => p !== turn.player);
+    if (!guessers.length) return [el('p', { textContent: 'Add more players under Party to keep score.' })];
+    const choice = (text, pressed, player) => {
+      const button = el('button', { type: 'button', className: 'guesser', textContent: text });
+      button.setAttribute('aria-pressed', String(pressed));
+      button.addEventListener('click', () => {
+        party.guess(turn, player);
+        answered();
+      });
+      return button;
+    };
+    return [
+      el('p', { textContent: 'Who got it? A point for each.' }),
+      el('div', { className: 'guessers', role: 'group', ariaLabel: 'Who got it?' }, [
+        ...guessers.map((p) => choice(p.name, turn.right.has(p), p)),
+        choice('Nobody', turn.done && !turn.right.size, null),
+      ]),
+    ];
+  }
+
+  function starRow() {
     const { player, stars } = turn;
     const buttons = [1, 2, 3, 4, 5].map((n) => {
       const star = el('button', { type: 'button', className: n <= stars ? 'star on' : 'star', textContent: '★', ariaLabel: count(n, 'star') });
       star.setAttribute('aria-pressed', String(n === stars));
       star.addEventListener('click', () => {
         party.score(turn, n);
-        drawParty();
-        const next = $('nextBtn');
-        next.scrollIntoView({ block: 'nearest' });
-        next.focus({ preventScroll: true });
+        answered();
       });
       return star;
     });
-    scoreBox.replaceChildren(
+    return [
       el('p', { textContent: stars ? `${player.name} gets ${count(stars, 'point')}` : `How did ${player.name} do?` }),
       el('div', { className: 'stars', role: 'group', ariaLabel: `Stars for ${player.name}` }, buttons),
-    );
-    if (stars) {
-      const next = el('button', { type: 'button', className: 'secondary', id: 'nextBtn', textContent: `Next song: ${party.current.name}` });
-      next.addEventListener('click', () => randomSong(true));
-      scoreBox.append(next);
-    }
+    ];
   }
 
   // An unscored song passes on to the next player.
   function skipTurn() {
     party.skip();
-    if (turn && !turn.stars) turn.player = party.current;
+    if (turn && !turn.done) turn.player = party.current;
     drawParty();
   }
 
   function removePlayer(player) {
-    if (player.songs && !window.confirm(`Remove ${player.name} and their ${count(player.points, 'point')}?`)) return;
+    if ((player.songs || player.points) && !window.confirm(`Remove ${player.name} and their ${count(player.points, 'point')}?`)) return;
     party.remove(player);
-    if (turn && turn.player === player) turn = !turn.stars && party.current ? { player: party.current, stars: 0 } : null;
+    if (turn) {
+      turn.right.delete(player);
+      if (turn.player === player) turn = turn.done ? null : party.newTurn();
+    }
     drawParty();
   }
 
@@ -485,6 +551,8 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     restoreSettings();
     settingsChanged();
+    wasGuessing = guessing();
+    drawParty();
     randomBtn.disabled = false;
     randomSong(false);
   }
@@ -501,9 +569,16 @@ document.addEventListener('DOMContentLoaded', () => {
     settingsChanged();
   });
   Object.values(inputs).forEach((input) => input.addEventListener('change', settingsChanged));
+  let wasGuessing = false;
   modeInputs.forEach((input) => input.addEventListener('change', () => {
     settingsChanged();
-    if (current && revealed) playSong(true); // switch the song on screen, don't wait for the next one
+    const startOrStop = guessing() !== wasGuessing;
+    wasGuessing = guessing();
+    drawTurn();
+    if (!current) return;
+    if (!revealed) showCard(!blindInput.checked && !guessing()); // still a secret, so keep the song
+    else if (startOrStop) randomSong(true); // that song is no secret any more
+    else playSong(true); // switch the song on screen, don't wait for the next one
   }));
   blindInput.addEventListener('change', () => {
     settingsChanged();

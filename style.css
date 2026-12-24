@@ -113,7 +113,7 @@ main {
 /* Karaoke | Lyric video */
 .segmented {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(3, 1fr);
   gap: 4px;
   padding: 4px;
   border: 1px solid #333;
@@ -135,7 +135,7 @@ main {
 
 .segmented span {
   display: block;
-  padding: 10px;
+  padding: 10px 4px;
   border-radius: 7px;
   text-align: center;
   font-size: 0.95rem;
@@ -165,6 +165,10 @@ a:focus-visible {
   text-transform: none;
   letter-spacing: 0;
   cursor: pointer;
+}
+
+.toggle-row[hidden] {
+  display: none;
 }
 
 .toggle-title {
@@ -520,6 +524,41 @@ summary {
 
 .star.on {
   color: #ffd166;
+}
+
+/* Guess mode: who got it? */
+.guessers {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.guesser {
+  min-height: 44px;
+  max-width: 100%;
+  padding: 8px 16px;
+  border: 1px solid #55557a;
+  border-radius: 22px;
+  background: none;
+  color: #e0e0e0;
+  font-size: 0.95rem;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.guesser[aria-pressed="true"] {
+  border-color: #ffd166;
+  background: #ffd166;
+  color: #1a1a2e;
+  font-weight: 600;
+}
+
+.mystery p {
+  margin-bottom: 12px;
+  color: #ccc;
+  line-height: 1.4;
 }
 
 .score .secondary {

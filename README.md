@@ -10,6 +10,16 @@ Saw on a tiktok page where people are doing blind koraoke challenge. This helps 
 
 Songs don't repeat until you've played them all. Open **Songs** to choose years and difficulty; your choices are remembered on that device.
 
+## Guess mode
+
+Guess the song by ear. One person is the host and the only one who sees the screen, so use a phone or laptop turned away from the others, not a TV.
+
+1. Choose **Guess** and tap **Random Song**. The host can read out the hint: the song's rank and year.
+2. Tap **Play the song**. Everyone else listens and calls out the title.
+3. Playing with **Party** names? Tap everyone who got it, or **Nobody**. Each gets a point, and the next person hosts.
+
+There are no short audio previews, because the services that offer them don't allow games.
+
 ## Party mode
 
 Open **Party** and add everyone's name. The site then says whose turn it is.

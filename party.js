@@ -1,5 +1,9 @@
-// Party mode's rules: who sings next and who has how many points. No page code in here;
+// Party mode's rules: who is up next and who has how many points. No page code in here;
 // app.js draws it. `store` has get(key) and set(key, value).
+//
+// A turn is { player, stars, right, done }. Singing: the player gets 1-5 stars. Guessing: the
+// player hosts, and everyone in `right` (a Set) gets a point. The first answer ends the turn
+// (`done`) and moves on to the next player; answers after that only correct it.
 class Party {
   constructor(store) {
     this.store = store;
@@ -43,16 +47,37 @@ class Party {
     this.save();
   }
 
-  // turn: { player, stars }. The first score ends the turn; scoring again only corrects it.
+  newTurn() {
+    return this.current && { player: this.current, stars: 0, right: new Set(), done: false };
+  }
+
+  finish(turn) {
+    turn.done = true;
+    this.up = (this.players.indexOf(turn.player) + 1) % this.players.length;
+  }
+
   score(turn, stars) {
-    const index = this.players.indexOf(turn.player);
-    if (index < 0) return;
-    if (!turn.stars) {
+    if (!turn.done) {
       turn.player.songs += 1;
-      this.up = (index + 1) % this.players.length;
+      this.finish(turn);
     }
     turn.player.points += stars - turn.stars;
     turn.stars = stars;
+    this.save();
+  }
+
+  // Ticks or unticks someone who guessed right; null means nobody did.
+  guess(turn, player) {
+    if (!turn.done) this.finish(turn);
+    const wrong = player ? [player].filter((p) => turn.right.has(p)) : [...turn.right];
+    if (player && !wrong.length) {
+      turn.right.add(player);
+      player.points += 1;
+    }
+    wrong.forEach((p) => {
+      turn.right.delete(p);
+      p.points -= 1;
+    });
     this.save();
   }
 

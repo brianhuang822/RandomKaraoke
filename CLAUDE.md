@@ -33,10 +33,14 @@ and plays a YouTube lyric video (guessing mode) or karaoke video (singing mode).
   title + main artist, because hits often chart in two years.
 - Settings and played songs live in `localStorage` (`randomKaraoke.*`), and the page must work when
   storage is blocked. "To year" is stored as `null` when it is the latest year, so new years join in.
-
+- **Guess mode** is guessing by ear: one person hosts and is the only one to see the screen, where
+  YouTube's player runs uncovered; in a party the host rotates and taps who got it (a point each).
+  It always starts from a card without the title, whatever the blind setting. Don't replace this with
+  30-second previews: Apple's are "not for entertainment purposes", Spotify says "Do not create a
+  game", and Deezer needs approval and allows clips only in its widget (terms read December 2026).
 - **Party mode** is on whenever there are players. A turn ends when the song is scored or skipped, never
   by picking another song, so re-rolls and bad videos cost nobody their turn. Scoring again corrects
-  the same song. The stars live in their own element: redrawing them must never restart the video.
+  the same song. The answers live in their own element: redrawing them must never restart the video.
 
 ## Bad videos
 
