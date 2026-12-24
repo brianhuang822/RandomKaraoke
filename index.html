@@ -34,6 +34,7 @@
                 <span class="slider"></span>
             </span>
         </label>
+        <p id="turn" aria-live="polite" hidden></p>
         <button id="randomBtn" type="button">Random Song</button>
         <p class="progress"><span id="progress"></span> <button id="resetPlayed" type="button" class="link" hidden>Start over</button></p>
     </div>
@@ -67,7 +68,20 @@
             </div>
         </div>
     </details>
+
+    <details id="party" class="controls">
+        <summary>Party: <span id="partySummary"></span></summary>
+        <form id="addPlayer" class="add-player">
+            <label class="visually-hidden" for="playerName">Player's name</label>
+            <input type="text" id="playerName" placeholder="Player's name" maxlength="20" autocomplete="off" enterkeyhint="done">
+            <button type="submit" class="secondary">Add</button>
+        </form>
+        <p id="playerError" class="player-error" role="alert" hidden></p>
+        <ol id="players" class="players"></ol>
+        <button id="resultsBtn" type="button" class="secondary" hidden>Show results</button>
+    </details>
 </main>
+<script src="party.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

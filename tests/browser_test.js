@@ -61,6 +61,21 @@ class Site {
   progress() { return this.page.innerText('#progress'); }
 
   async pick() { await this.random(); return this.text(); }
+
+  async addPlayers(...names) {
+    await this.page.evaluate(() => { document.getElementById('party').open = true; });
+    for (const name of names) { await this.page.fill('#playerName', name); await this.page.press('#playerName', 'Enter'); }
+  }
+
+  star(n) { return this.page.click(`.star >> nth=${n - 1}`); }
+
+  turn() { return this.page.innerText('#turn'); }
+
+  // "Ana: 4 points, 1 song" for every player, in turn order
+  players() {
+    return this.page.evaluate(() => [...document.querySelectorAll('#players li')]
+      .map((li) => `${li.children[0].textContent}: ${li.children[1].textContent}`).join(' | '));
+  }
 }
 
 const id = (url) => /v=([\w-]{11})/.exec(url || '')?.[1];
@@ -215,6 +230,148 @@ const tests = {
     assert(!url.searchParams.has('labels'), 'a labels parameter is a 404 for people without permission');
     assert(url.searchParams.get('title') === `Bad video: ${song.title} - ${song.artist} (karaoke version)`, url.searchParams.get('title'));
     assert(url.searchParams.get('body').startsWith(`Video: https://www.youtube.com/watch?v=${id(song.karaoke)}\n`), 'the bad video, not the new one');
+  },
+
+  'party: reveal, score, next singer, all in one place': async (site) => {
+    const { page } = site;
+    assert(!(await page.isVisible('#turn')) && !(await page.isVisible('#resultsBtn')), 'no party UI without players');
+    await site.addPlayers('Ana', 'Ben');
+    assert(/Mystery song for Ana/.test(await site.pick()), await site.text());
+    assert(/Ana is up, then Ben/.test(await site.turn()), await site.turn());
+    await page.click('#revealBtn');
+    assert(/How did Ana do/.test(await site.text()), await site.text());
+    await page.evaluate(() => { document.querySelector('iframe').dataset.same = 'yes'; });
+    await site.star(4);
+    assert(/Ana gets 4 points/.test(await site.text()) && /Ben is up, then Ana/.test(await site.turn()), await site.turn());
+    assert(await page.locator('iframe[data-same]').count() === 1, 'scoring must not restart the video');
+    assert(await page.innerText('#nextBtn') === 'Next song: Ben', await page.innerText('#nextBtn'));
+    await page.click('#nextBtn');
+    assert(/Mystery song for Ben/.test(await site.text()), await site.text());
+    assert(await site.players() === 'Ana: 4 points, 1 song | Ben: no songs yet', await site.players());
+  },
+
+  'party: correcting a score and re-rolling a song do not add turns or points': async (site) => {
+    const { page } = site;
+    await site.addPlayers('Ana', 'Ben');
+    await site.random(); await page.click('#revealBtn');
+    await site.random(); // nobody knows it: Ana gets another song
+    assert(/for Ana/.test(await site.text()), await site.text());
+    await page.click('#revealBtn');
+    await site.star(5); await site.star(2);
+    assert(await site.players() === 'Ana: 2 points, 1 song | Ben: no songs yet', await site.players());
+    assert(/^Ben is up/.test(await site.turn()), await site.turn());
+  },
+
+  'party: skipping passes the song on, before and after Reveal': async (site) => {
+    const { page } = site;
+    await site.addPlayers('Ana', 'Ben', 'Cy');
+    await site.random();
+    await page.click('#skipTurn');
+    assert(/Mystery song for Ben/.test(await site.text()), await site.text());
+    await page.click('#revealBtn');
+    await page.click('#skipTurn');
+    assert(/How did Cy do/.test(await site.text()), await site.text());
+    await site.star(3);
+    await page.click('#skipTurn'); // after scoring, only the next singer changes
+    assert(await site.players() === 'Ana: no songs yet | Ben: no songs yet | Cy: 3 points, 1 song', await site.players());
+    assert(/^Ben is up/.test(await site.turn()) && /Next song: Ben/.test(await site.text()), await site.turn());
+  },
+
+  'party: switching or replacing the video keeps the singer and the score': async (site) => {
+    const { page } = site;
+    await site.set({ blind: false, from: 2025, to: 2025, top: 1, skip: 0 });
+    await site.addPlayers('Ana', 'Ben');
+    await site.random();
+    await site.set({ mode: 'lyricVideo' });
+    assert(/How did Ana do/.test(await site.text()), await site.text());
+    await site.star(4);
+    await page.click('#badBtn');
+    assert(/Ana gets 4 points/.test(await site.text()), await site.text());
+    await page.click('#badBtn'); // no video left
+    assert(/Ana gets 4 points/.test(await site.text()) && await site.players() === 'Ana: 4 points, 1 song | Ben: no songs yet', await site.players());
+  },
+
+  'party: survives a reload': async (site) => {
+    const { page } = site;
+    await site.addPlayers('Ana', 'Ben');
+    await site.random(); await page.click('#revealBtn'); await site.star(5);
+    await page.reload(); await site.ready();
+    assert(/^Ben is up/.test(await site.turn()) && /for Ben/.test(await site.text()), await site.turn());
+    assert(await site.players() === 'Ana: 5 points, 1 song | Ben: no songs yet', await site.players());
+  },
+
+  'party: people can leave without upsetting the order': async (site) => {
+    const { page } = site;
+    const questions = [];
+    page.on('dialog', (d) => { questions.push(d.message()); return questions.length === 1 ? d.dismiss() : d.accept(); });
+    const remove = (name) => page.click(`button[aria-label="Remove ${name}"]`);
+    await site.addPlayers('Ana', 'Ben', 'Cy', 'Di');
+    await site.random(); await page.click('#revealBtn'); await site.star(1); // Ben is up
+    await remove('Ana');
+    assert(/Ana: 1 point, 1 song/.test(await site.players()), 'cancelled, so Ana stays');
+    await remove('Ana');
+    assert(questions[1] === 'Remove Ana and their 1 point?' && /^Ben is up, then Cy/.test(await site.turn()), await site.turn());
+    await page.click('#skipTurn'); await page.click('#skipTurn'); // Di, the last in line
+    await remove('Di');
+    assert(/^Ben is up, then Cy/.test(await site.turn()), await site.turn());
+    await site.random(); await page.click('#revealBtn');
+    await remove('Ben'); // while singing
+    assert(/How did Cy do/.test(await site.text()) && /^Cy is up/.test(await site.turn()), await site.text());
+    await remove('Cy');
+    assert(!(await page.isVisible('#turn')) && !/How did/.test(await site.text()) && await site.src() !== '', 'back to normal');
+    assert(questions.length === 2, 'only ask when there are points to lose');
+  },
+
+  'party: results share places, and a new game keeps the players': async (site) => {
+    const { page } = site;
+    await site.set({ blind: false });
+    await site.addPlayers('Ana', 'Ben', 'Cy', 'Di');
+    for (const stars of [3, 5, 3, 1]) { await site.random(); await site.star(stars); }
+    assert(/4 players · Ben leads with 5 points/.test(await page.innerText('#partySummary')), await page.innerText('#partySummary'));
+    await page.click('#resultsBtn');
+    const rows = await page.evaluate(() => [...document.querySelectorAll('.results li')].map((li) => li.innerText.replace(/\s+/g, ' ')));
+    assert(rows.join(' | ') === '🥇 Ben 5 points, 1 song | 🥈 Ana 3 points, 1 song | 🥈 Cy 3 points, 1 song | 4. Di 1 point, 1 song', rows.join(' | '));
+    assert(await site.src() === '', 'the video should stop');
+    await page.click('#newGame');
+    assert(await site.players() === ['Ana', 'Ben', 'Cy', 'Di'].map((n) => `${n}: no songs yet`).join(' | '), await site.players());
+    await site.random(); await site.star(2);
+    await page.click('#resultsBtn');
+    await page.click('#endParty');
+    assert(await site.players() === '' && !(await page.isVisible('#turn')), 'party should be over');
+    await site.random();
+    assert(!/How did/.test(await site.text()), await site.text());
+  },
+
+  'party: names are tidied, unique and shown as plain text': async (site) => {
+    const { page } = site;
+    await site.addPlayers('  Ana   Lee ', 'ana lee');
+    assert(/already playing/.test(await page.innerText('#playerError')), 'duplicate accepted');
+    await site.addPlayers('   ');
+    assert(/Type a name/.test(await page.innerText('#playerError')), 'blank accepted');
+    await site.addPlayers('<b>Bo</b>');
+    assert(await site.players() === 'Ana Lee: no songs yet | <b>Bo</b>: no songs yet', await site.players());
+    assert(!(await page.isVisible('#playerError')) && await page.locator('#party b, #turn b').count() === 0, 'HTML in names');
+  },
+
+  'party: video and stars fit on a phone together': async (site) => {
+    const { page } = site;
+    await site.addPlayers('Ana', 'A very long name 123');
+    // 664 and 745 are what an iPhone shows with and without Safari's toolbar: at 745 the video fits
+    // but the stars don't, unless the page scrolls. Sideways there is only room for the video.
+    for (const [viewport, stars] of [[{ width: 390, height: 664 }, true], [{ width: 390, height: 745 }, true], [{ width: 320, height: 568 }, true], [{ width: 844, height: 390 }, false]]) {
+      await page.setViewportSize(viewport);
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await site.random(); await page.click('#revealBtn');
+      const seen = await page.evaluate(() => {
+        const part = (s) => { const r = document.querySelector(s).getBoundingClientRect(); return (Math.min(r.bottom, innerHeight) - Math.max(r.top, 0)) / r.height; };
+        return { video: part('iframe'), stars: part('.stars'), overflow: document.documentElement.scrollWidth - innerWidth };
+      });
+      const label = `${viewport.width}x${viewport.height}: ${JSON.stringify(seen)}`;
+      assert(seen.video > 0.5 && seen.overflow <= 0 && (!stars || (seen.video === 1 && seen.stars === 1)), label);
+      await site.star(3);
+      const next = await page.evaluate(() => { const r = document.getElementById('nextBtn').getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; });
+      assert(next, `Next button off screen at ${label}`);
+    }
   },
 
   "the player meets YouTube's rules": async (site) => {
