@@ -10,6 +10,14 @@ Saw on a tiktok page where people are doing blind koraoke challenge. This helps 
 
 Songs don't repeat until you've played them all. Open **Songs** to choose years and difficulty; your choices are remembered on that device.
 
+## Bad videos
+
+Wrong song, someone singing over it, bad sound? Tap **Bad video?** under the player. The song's other video plays right away, and the bad one never plays on that device again.
+
+To replace it for everyone, tap **Report it** and submit the GitHub issue that opens. For the repository's owner that's all: within a few minutes the video is blocked for good, another one is picked, and the issue is answered and closed. Reports from other people wait until the owner adds the `bad-video` label.
+
+If a report stays open, open the **Actions** tab, choose "Replace bad videos" and click "Run workflow" to retry. To block a video by hand: `python main.py --block <YouTube link>`.
+
 ## Updating the song data
 
 Each `<year>.json` holds Billboard's Year-End Hot 100 for that year, with a YouTube lyric video and karaoke video per song. `years.json` lists the available years and is what the site loads.

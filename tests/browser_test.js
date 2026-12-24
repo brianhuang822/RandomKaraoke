@@ -171,6 +171,52 @@ const tests = {
     assert((await site.src()).includes(id(song.lyricVideo)), 'lyric video expected');
   },
 
+  '"Bad video?" swaps the video at once, for good, and can be undone': async (site) => {
+    const { page } = site;
+    const [song] = read('2025.json');
+    const only = { blind: false, from: 2025, to: 2025, top: 1, skip: 0 };
+    await site.set(only);
+    await site.random();
+    assert((await site.src()).includes(id(song.karaoke)), 'setup');
+    await page.click('#badBtn');
+    assert((await site.src()).includes(id(song.lyricVideo)), 'should play the other video');
+    assert(/You marked the karaoke version as bad/.test(await site.text()), await site.text());
+    await page.reload(); await site.ready();
+    assert((await site.pick()).includes(song.title), 'song should still be available');
+    assert((await site.src()).includes(id(song.lyricVideo)), 'forgotten after a reload');
+    await page.evaluate(() => localStorage.removeItem('randomKaraoke.bad'));
+    await page.reload(); await site.ready();
+    await site.random();
+    await page.click('#badBtn');
+    await page.click('#undoBad');
+    assert((await site.src()).includes(id(song.karaoke)), 'Undo should bring it back');
+    assert(await page.locator('.marked').count() === 0, 'note should go away');
+  },
+
+  'a song whose videos are all bad is not picked again': async (site) => {
+    const { page } = site;
+    await site.set({ blind: false, from: 2025, to: 2025, top: 2, skip: 0 });
+    const gone = (await site.pick()).split('\n')[0];
+    await page.click('#badBtn');
+    await page.click('#badBtn');
+    assert(/every video of this song as bad/.test(await site.text()) && await site.src() === '', await site.text());
+    assert(/ of 1 songs played/.test(await site.progress()), await site.progress());
+    for (let i = 0; i < 4; i++) assert((await site.pick()).split('\n')[0] !== gone, 'picked again');
+  },
+
+  'the report is pre-filled the way tools/handle_reports.py reads it': async (site) => {
+    const { page } = site;
+    const [song] = read('2025.json');
+    await site.set({ blind: false, from: 2025, to: 2025, top: 1, skip: 0 });
+    await site.random();
+    await page.click('#badBtn');
+    const url = new URL(await page.getAttribute('.marked a', 'href'));
+    assert(url.origin + url.pathname === 'https://github.com/brianhuang822/RandomKaraoke/issues/new', url.href);
+    assert(!url.searchParams.has('labels'), 'a labels parameter is a 404 for people without permission');
+    assert(url.searchParams.get('title') === `Bad video: ${song.title} - ${song.artist} (karaoke version)`, url.searchParams.get('title'));
+    assert(url.searchParams.get('body').startsWith(`Video: https://www.youtube.com/watch?v=${id(song.karaoke)}\n`), 'the bad video, not the new one');
+  },
+
   "the player meets YouTube's rules": async (site) => {
     const { page } = site;
     await site.set({ blind: false });
