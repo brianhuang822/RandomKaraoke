@@ -72,7 +72,12 @@ def main():
               if e.get(k) and result[e[k]][0] != 200]
     for row in broken:
         print("  broken:", *row)
-    sys.exit(1 if broken or bad_ranks else 0)
+    blocked = {e["id"] for e in m.read_blocklist()}
+    still_used = [(y, e["rank"], k, e[k]) for y, e in entries for k in KINDS if m.video_id(e.get(k)) in blocked]
+    print(f"blocked videos: {len(blocked)}, still used: {len(still_used)}")
+    for row in still_used:
+        print("  blocked but used:", *row)
+    sys.exit(1 if broken or bad_ranks or still_used else 0)
 
 
 if __name__ == "__main__":
