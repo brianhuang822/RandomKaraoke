@@ -19,11 +19,13 @@ document.addEventListener('DOMContentLoaded', () => {
     everything: ['Everything', 100, 0],
   };
   const FALLBACK_FIRST_YEAR = 2006;
+  const REPO = 'https://github.com/brianhuang822/RandomKaraoke';
 
   const songsByYear = {};
   let years = [];
   let current = null; // { year, rank, song, key }
   let revealed = false;
+  let justMarked = null; // the video of the current song just marked as bad: { id, kind }
   let showing = 0; // goes up with every video shown, so late errors from old players are ignored
 
   // ---- small helpers ----
@@ -57,7 +59,13 @@ document.addEventListener('DOMContentLoaded', () => {
     return `${simplify(title.replace(/\(.*?\)|\[.*?\]/g, '')) || simplify(title)}|${simplify(artist)}`;
   }
 
-  const played = new Set(Array.isArray(store.get('played')) ? store.get('played') : []);
+  function storedSet(key) {
+    const saved = store.get(key);
+    return new Set(Array.isArray(saved) ? saved : []);
+  }
+
+  const played = storedSet('played'); // song keys
+  const bad = storedSet('bad'); // ids of videos marked as bad on this device
 
   // ---- settings ----
 
@@ -116,7 +124,13 @@ document.addEventListener('DOMContentLoaded', () => {
     const { from, to, top, skip } = readSettings();
     return years.filter((year) => year >= from && year <= to).flatMap((year) => songsByYear[year]
       .map((song, i) => ({ year, rank: song.rank || i + 1, song, key: songKey(song) }))
-      .filter(({ rank }) => rank > skip && rank <= skip + top));
+      .filter((c) => c.rank > skip && c.rank <= skip + top && !allBad(c.song)));
+  }
+
+  // Both videos marked as bad here: nothing left to play.
+  function allBad(song) {
+    const ids = [videoId(song.karaoke), videoId(song.lyricVideo)].filter(Boolean);
+    return ids.length > 0 && ids.every((id) => bad.has(id));
   }
 
   function showProgress() {
@@ -147,6 +161,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     current = choices[Math.floor(Math.random() * choices.length)];
     revealed = false;
+    justMarked = null;
     if (blindInput.checked) showMystery(tapped);
     else reveal(tapped);
   }
@@ -188,8 +203,45 @@ document.addEventListener('DOMContentLoaded', () => {
     const other = wanted === 'karaoke' ? 'lyricVideo' : 'karaoke';
     const videos = [wanted, other]
       .map((kind) => ({ kind, id: videoId(current.song[kind]) }))
-      .filter((v, i, all) => v.id && all.findIndex((w) => w.id === v.id) === i);
+      .filter((v, i, all) => v.id && !bad.has(v.id) && all.findIndex((w) => w.id === v.id) === i);
     showVideo(current, wanted, videos, 0, tapped);
+  }
+
+  // "Bad video?": stop using it here right away; the report gets it replaced for everyone.
+  function markBad(video, isBad) {
+    if (isBad) bad.add(video.id);
+    else bad.delete(video.id);
+    store.set('bad', [...bad]);
+    justMarked = isBad ? video : null;
+    showProgress();
+    playSong(true);
+  }
+
+  // tools/handle_reports.py reads the title's first words and the first YouTube link in the body.
+  function reportLink({ id, kind }) {
+    const { song } = current;
+    const params = new URLSearchParams({
+      title: `Bad video: ${song.title} - ${song.artist} (${KIND_NAME[kind]})`,
+      body: `Video: https://www.youtube.com/watch?v=${id}\n\nWhat's wrong with it? (optional)\n`,
+    });
+    return el('a', { href: `${REPO}/issues/new?${params}`, target: '_blank', rel: 'noopener', textContent: 'Report it' });
+  }
+
+  function markedNote() {
+    if (!justMarked) return '';
+    const video = justMarked;
+    const undo = el('button', { type: 'button', className: 'link', id: 'undoBad', textContent: 'Undo' });
+    undo.addEventListener('click', () => markBad(video, false));
+    return el('p', { className: 'note marked' }, [
+      `That ${KIND_NAME[video.kind]} won't play here again. `, undo, el('br'),
+      reportLink(video), ' on GitHub to replace it for everyone.',
+    ]);
+  }
+
+  function badButton(video) {
+    const button = el('button', { type: 'button', className: 'link', id: 'badBtn', textContent: 'Bad video?' });
+    button.addEventListener('click', () => markBad(video, true));
+    return button;
   }
 
   function watchLink(id, text) {
@@ -215,24 +267,25 @@ document.addEventListener('DOMContentLoaded', () => {
     ].filter(Boolean);
 
     if (!video) {
-      songDisplay.replaceChildren(...about, el('p', {
-        className: 'note',
-        textContent: videos.length
-          ? "This song's videos won't play on this site right now."
-          : 'No video is available for this song yet.',
-      }));
+      let text = 'No video is available for this song yet.';
+      if (videos.length) text = "This song's videos won't play on this site right now.";
+      else if (allBad(song)) text = 'You marked every video of this song as bad. Tap Random Song for another one.';
+      songDisplay.replaceChildren(...about, el('p', { className: 'note', textContent: text }));
       if (videos.length) songDisplay.append(watchLink(videos[0].id, 'Watch on YouTube instead'));
+      songDisplay.append(markedNote());
       return;
     }
 
     if (video.kind !== wanted) {
-      const reason = index > 0
-        ? `The ${KIND_NAME[wanted]} won't play on this site`
-        : `No embeddable ${KIND_NAME[wanted]} was found for this song`;
+      let reason = `No embeddable ${KIND_NAME[wanted]} was found for this song`;
+      if (index > 0) reason = `The ${KIND_NAME[wanted]} won't play on this site`;
+      else if (bad.has(videoId(song[wanted]))) reason = `You marked the ${KIND_NAME[wanted]} as bad`;
       about.push(el('p', { className: 'note', textContent: `${reason}, so here is the ${KIND_NAME[video.kind]}.` }));
     }
     const wrapper = el('div', { className: 'video-wrapper' });
-    songDisplay.replaceChildren(...about, wrapper, watchLink(video.id, 'Not playing? Watch on YouTube'));
+    songDisplay.replaceChildren(...about, wrapper, el('p', { className: 'under-video' }, [
+      watchLink(video.id, 'Not playing? Watch on YouTube'), badButton(video),
+    ]), markedNote());
 
     if (tapped) {
       heading.focus({ preventScroll: true });

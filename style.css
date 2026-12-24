@@ -335,10 +335,29 @@ button#randomBtn:disabled {
 
 #songDisplay .watch-link {
   display: inline-block;
-  margin-top: 10px;
-  color: #8a9bf0;
+  color: #9fb0ff;
   font-size: 0.8rem;
   text-decoration: none;
+}
+
+.under-video {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-top: 4px;
+  font-size: 0.8rem;
+}
+
+.under-video > * {
+  padding: 8px 2px; /* comfortable to tap */
+}
+
+#songDisplay .marked {
+  margin: 8px 0 0;
+}
+
+.marked a {
+  color: #9fb0ff;
 }
 
 #songDisplay .watch-link:hover {

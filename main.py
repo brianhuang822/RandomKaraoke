@@ -9,6 +9,7 @@ karaoke channels included, block that) and to actually match the song.
     python main.py                # add new years, fill gaps, replace broken or wrong links
     python main.py --check        # only report problems; change nothing
     python main.py --years 2024 2025
+    python main.py --block https://www.youtube.com/watch?v=...   # never use a bad video again
 """
 import argparse
 import concurrent.futures as cf
@@ -254,7 +255,25 @@ def http():
     return _local.session
 
 
+def read_blocklist():
+    """Videos a person rejected: [{"id", "title", "song"}]. See block_videos()."""
+    path = os.path.join(ROOT, "blocked_videos.json")
+    if not os.path.exists(path):
+        return []
+    with open(path) as f:
+        return json.load(f)
+
+
+_blocked = {entry["id"] for entry in read_blocklist()}
+
+
 def oembed(video_id):
+    """Like lookup(), but None for blocked videos too, so they count as broken everywhere:
+    a stored one gets replaced and a found one is never picked."""
+    return None if video_id in _blocked else lookup(video_id)
+
+
+def lookup(video_id):
     """Return {"id", "title", "channel"} if the video can be embedded on other sites, else None.
 
     YouTube's oEmbed endpoint answers 401 when the owner disabled embedding,
@@ -491,14 +510,64 @@ def process_year(year, workers, check_only, repick=False):
               f"Check the log, then raise MAX_LOST_LINKS if the removals are real.")
         return False
     if not check_only:
-        with open(os.path.join(ROOT, f"{year}.json"), "w") as f:
-            json.dump([entry for entry, _ in results], f, indent=2, ensure_ascii=False)
-            f.write("\n")
+        save(f"{year}.json", [entry for entry, _ in results])
     return True
 
 
+def save(name, data):
+    with open(os.path.join(ROOT, name), "w") as f:
+        json.dump(data, f, indent=2, ensure_ascii=False)
+        f.write("\n")
+
+
+def stored_years():
+    return sorted(int(m.group(1)) for name in os.listdir(ROOT) if (m := re.fullmatch(r"(\d{4})\.json", name)))
+
+
+def uses_of(ids):
+    """Return ({year: entries}, [(year, entry, kind)]) for every place these videos are used."""
+    data, uses = {}, []
+    for year in stored_years():
+        with open(os.path.join(ROOT, f"{year}.json")) as f:
+            entries = json.load(f)
+        found = [(year, e, kind) for e in entries for kind in KINDS if video_id(e.get(kind)) in ids]
+        if found:
+            data[year] = entries
+            uses += found
+    return data, uses
+
+
+def block_videos(ids):
+    """Never use these videos again, and replace them wherever they are used now.
+
+    Every replacement is found before any file is written, so an outage (Unavailable)
+    leaves the data as it was. Returns [{"year", "rank", "song", "kind", "old", "new"}];
+    "new" is None when nothing else fits, and the site then plays the song's other video."""
+    ids = list(dict.fromkeys(ids))
+    data, uses = uses_of(ids)
+    blocklist = read_blocklist()
+    for vid in ids:
+        if vid not in {entry["id"] for entry in blocklist}:
+            song = next((f"{e['title']} - {e['artist']}" for _, e, kind in uses if video_id(e[kind]) == vid), "")
+            blocklist.append({"id": vid, "title": (lookup(vid) or {}).get("title", ""), "song": song})
+    _blocked.update(ids)
+
+    changes = []
+    for year, entry, kind in uses:
+        song = Song(entry["rank"], entry["title"], entry["artist"])
+        other = next(k for k in KINDS if k != kind)
+        old = video_id(entry[kind])
+        entry[kind], _, _ = pick(song, kind, None, exclude=video_id(entry.get(other)))
+        changes.append({"year": year, "rank": song.rank, "song": f"{song.title} - {song.artist}", "kind": kind,
+                        "old": old, "new": oembed(video_id(entry[kind])) if entry[kind] else None})
+    for year, entries in data.items():
+        save(f"{year}.json", entries)
+    save("blocked_videos.json", blocklist)
+    return changes
+
+
 def write_manifest():
-    years = sorted(int(m.group(1)) for name in os.listdir(ROOT) if (m := re.fullmatch(r"(\d{4})\.json", name)))
+    years = stored_years()
     with open(os.path.join(ROOT, "years.json"), "w") as f:
         json.dump(years, f)
         f.write("\n")
@@ -512,8 +581,20 @@ def main():
     parser.add_argument("--repick", action="store_true",
                         help="search again even for links that look fine, and switch to clearly better "
                              "videos (slow: searches every song)")
+    parser.add_argument("--block", nargs="+", metavar="VIDEO",
+                        help="YouTube links or ids to never use again; replaces them and does nothing else")
     parser.add_argument("--workers", type=int, default=4, help="songs processed in parallel (default 4)")
     args = parser.parse_args()
+
+    if args.block:
+        ids = [v if re.fullmatch(r"[\w-]{11}", v) else video_id(v) for v in args.block]
+        if None in ids:
+            parser.error("not a YouTube link or video id: " + args.block[ids.index(None)])
+        for c in block_videos(ids):
+            new = f"{c['new']['channel']} | {c['new']['title']}  {WATCH}{c['new']['id']}" if c["new"] else "nothing else fits"
+            print(f"{c['year']} #{c['rank']} {c['song']} ({c['kind']}): {new}")
+        print(f"blocked_videos.json: {len(read_blocklist())} videos")
+        return
 
     failed = []
     for year in args.years or range(FIRST_YEAR, datetime.date.today().year + 1):

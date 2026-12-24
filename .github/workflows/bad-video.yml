@@ -1,0 +1,52 @@
+name: Replace bad videos
+
+# The site's "Bad video?" button opens a pre-filled issue. This blocks the reported video,
+# picks another one, and answers and closes the issue. The repository is public, so it only
+# acts on issues opened by the owner, or that the owner approved with the "bad-video" label.
+# See tools/handle_reports.py, which checks this again.
+on:
+  issues:
+    types: [opened, labeled]
+  workflow_dispatch:  # "Run workflow" on the Actions tab retries reports that are still open
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency:  # a newer run may cancel a waiting one; every run handles all open reports
+  group: bad-video-reports
+  cancel-in-progress: false
+
+jobs:
+  replace:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.action == 'opened' && github.event.issue.user.login == github.repository_owner
+        && startsWith(github.event.issue.title, 'Bad video')) ||
+      (github.event.action == 'labeled' && github.event.label.name == 'bad-video')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}  # the latest commit, not the one at report time
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run offline tests
+        run: python -m unittest discover tests
+
+      - name: Block and replace reported videos
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          python tools/handle_reports.py

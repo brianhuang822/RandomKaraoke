@@ -9,14 +9,16 @@ and plays a YouTube lyric video (guessing mode) or karaoke video (singing mode).
 - `<year>.json`: one file per year, 100 songs in rank order:
   `{"rank", "songTitle", "title", "artist", "lyricVideo", "karaoke"}`. A link can be `null` when no
   embeddable video exists; the site then shows the song's other video with a note.
+- `blocked_videos.json`: videos a person rejected, `{"id", "title", "song"}`. Never picked or kept again.
 - `years.json`: list of available years. The site reads it; never hardcode years in `app.js`.
 - `main.py`: builds and repairs the year files (Billboard chart + YouTube search). See `--help`.
-- `tests/`: `test_scoring.py` and `test_failsafe.py` (offline, run in under a second), and
-  `browser_test.js` for the site.
+- `tests/`: `test_scoring.py`, `test_failsafe.py` and `test_reports.py` (offline, run in under a
+  second), and `browser_test.js` for the site.
 - `tools/`: `audit_links.py` (health/quality report), `compare_links.py` (review a run's changes),
-  `check_embeds.js` (load sampled videos in the real embedded player).
+  `check_embeds.js` (load sampled videos in the real embedded player), `handle_reports.py` (see below).
 - `.github/workflows/refresh-songs.yml`: monthly refresh. Runs the offline tests, then `main.py`,
   then commits to `main`.
+- `.github/workflows/bad-video.yml`: replaces videos reported in "Bad video" issues.
 
 ## The site's behaviour
 
@@ -30,6 +32,22 @@ and plays a YouTube lyric video (guessing mode) or karaoke video (singing mode).
   title + main artist, because hits often chart in two years.
 - Settings and played songs live in `localStorage` (`randomKaraoke.*`), and the page must work when
   storage is blocked. "To year" is stored as `null` when it is the latest year, so new years join in.
+
+## Bad videos
+
+"Bad video?" on the site marks a video on that device (`randomKaraoke.bad`), plays the song's other
+video, and links to a pre-filled GitHub issue. `tools/handle_reports.py` then blocks the video, picks
+another in every year that uses it, pushes, and answers and closes the issue.
+
+- By hand: `python main.py --block <YouTube link>`. To unblock, delete the entry from
+  `blocked_videos.json`.
+- Blocking works in one place: `oembed()` returns `None` for blocked ids, so they count as broken
+  everywhere. Use `lookup()` to read a blocked video's title.
+- **Anyone can open issues here**, so only the owner's reports count, or ones given the `bad-video`
+  label (which needs write or triage access). Never auto-apply that label (for example with an issue
+  form), and don't put `labels=` in the site's link: GitHub answers 404 to people without permission.
+- Every run handles all open reports, because GitHub cancels a waiting run when a newer one queues.
+- When a report shows a pattern, also fix the rule in `score()`, with a test.
 
 ## Updating song data
 
@@ -99,7 +117,8 @@ check that a deliberately broken rule makes some test fail.
   BigXthaPlug ... lyric video"), hence the fallback queries.
 - From cloud and datacenter IPs, `yt-dlp` flat search and oEmbed work, but full video extraction
   hits "Sign in to confirm you're not a bot". Don't build on full extraction; view counts come
-  from search results.
+  from search results. After heavy use the embedded player stalls there too (HTTP 429/403): compare
+  with the live site before blaming a code change.
 - YouTube rejects embeds that send no referrer ("Error 153"). The iframe sets
   `referrerpolicy="strict-origin-when-cross-origin"`.
 - About 1 in 15 videos that pass oEmbed is still region-locked somewhere. The site uses the YouTube
@@ -109,8 +128,9 @@ check that a deliberately broken rule makes some test fail.
 
 ## Known trade-offs
 
-- About 30 mostly rap songs have no embeddable karaoke version, so their karaoke link is an
-  instrumental. 2006 #85 and 2023 #88 have none, and the site falls back to the lyric video.
+- About 40 mostly rap songs have no embeddable karaoke video with lyrics on screen, so their karaoke
+  link is an instrumental or audio over a still image. 2023 #88 has none, and the site falls back to
+  the lyric video.
 - An ambiguous bare "karaoke" on a personal channel ranks like an instrumental. That's right for
   people singing, slightly unfair to home-made lyric karaoke tracks.
 - Billboard sometimes lists a remix's credits under the original title (2018 "Te Bote"). The

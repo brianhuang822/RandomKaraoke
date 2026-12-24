@@ -51,7 +51,7 @@ def main():
 
     ids = {m.video_id(u) for c in changes for u in c[3:] if u}
     with cf.ThreadPoolExecutor(8) as pool:
-        meta = dict(zip(ids, pool.map(m.oembed, ids)))
+        meta = dict(zip(ids, pool.map(m.lookup, ids)))
 
     def show(url):
         v = meta.get(m.video_id(url)) if url else None
