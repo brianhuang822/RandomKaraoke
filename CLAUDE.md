@@ -5,7 +5,8 @@ and plays a YouTube lyric video (guessing mode) or karaoke video (singing mode).
 
 ## Files
 
-- `index.html`, `app.js`, `style.css`: the site. No build step.
+- `index.html`, `app.js`, `style.css`: the site. No build step. `party.js` holds party mode's rules
+  (turns, points, ranking) without any page code; `app.js` draws it.
 - `<year>.json`: one file per year, 100 songs in rank order:
   `{"rank", "songTitle", "title", "artist", "lyricVideo", "karaoke"}`. A link can be `null` when no
   embeddable video exists; the site then shows the song's other video with a note.
@@ -32,6 +33,10 @@ and plays a YouTube lyric video (guessing mode) or karaoke video (singing mode).
   title + main artist, because hits often chart in two years.
 - Settings and played songs live in `localStorage` (`randomKaraoke.*`), and the page must work when
   storage is blocked. "To year" is stored as `null` when it is the latest year, so new years join in.
+
+- **Party mode** is on whenever there are players. A turn ends when the song is scored or skipped, never
+  by picking another song, so re-rolls and bad videos cost nobody their turn. Scoring again corrects
+  the same song. The stars live in their own element: redrawing them must never restart the video.
 
 ## Bad videos
 
@@ -117,8 +122,9 @@ check that a deliberately broken rule makes some test fail.
   BigXthaPlug ... lyric video"), hence the fallback queries.
 - From cloud and datacenter IPs, `yt-dlp` flat search and oEmbed work, but full video extraction
   hits "Sign in to confirm you're not a bot". Don't build on full extraction; view counts come
-  from search results. After heavy use the embedded player stalls there too (HTTP 429/403): compare
-  with the live site before blaming a code change.
+  from search results. After heavy use the embedded player stalls there too (HTTP 429/403) or
+  reports error 150 for videos that are fine: compare with the live site, or with videos known to be
+  good, before blaming a code change or a link.
 - YouTube rejects embeds that send no referrer ("Error 153"). The iframe sets
   `referrerpolicy="strict-origin-when-cross-origin"`.
 - About 1 in 15 videos that pass oEmbed is still region-locked somewhere. The site uses the YouTube

@@ -10,6 +10,16 @@ Saw on a tiktok page where people are doing blind koraoke challenge. This helps 
 
 Songs don't repeat until you've played them all. Open **Songs** to choose years and difficulty; your choices are remembered on that device.
 
+## Party mode
+
+Open **Party** and add everyone's name. The site then says whose turn it is.
+
+1. Tap **Random Song**, then **Reveal & play**, and the person whose turn it is sings.
+2. Give them 1 to 5 stars under the video. Tapped the wrong one? Tap again.
+3. Tap **Next song** for the next person.
+
+Nobody knows the song? Tap **Random Song** again; it's still the same person's turn. **Skip** passes the turn on. **Show results** gives the ranking, and lets you start a new game or end the party. Names and points stay on the device, so a reload doesn't lose them.
+
 ## Bad videos
 
 Wrong song, someone singing over it, bad sound? Tap **Bad video?** under the player. The song's other video plays right away, and the bad one never plays on that device again.
