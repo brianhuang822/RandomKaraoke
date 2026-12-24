@@ -71,6 +71,8 @@ class Site {
 
   turn() { return this.page.innerText('#turn'); }
 
+  gotIt(name) { return this.page.click(`.guesser:text-is("${name}")`); }
+
   // "Ana: 4 points, 1 song" for every player, in turn order
   players() {
     return this.page.evaluate(() => [...document.querySelectorAll('#players li')]
@@ -247,7 +249,7 @@ const tests = {
     assert(await page.innerText('#nextBtn') === 'Next song: Ben', await page.innerText('#nextBtn'));
     await page.click('#nextBtn');
     assert(/Mystery song for Ben/.test(await site.text()), await site.text());
-    assert(await site.players() === 'Ana: 4 points, 1 song | Ben: no songs yet', await site.players());
+    assert(await site.players() === 'Ana: 4 points, 1 song | Ben: no points yet', await site.players());
   },
 
   'party: correcting a score and re-rolling a song do not add turns or points': async (site) => {
@@ -258,7 +260,7 @@ const tests = {
     assert(/for Ana/.test(await site.text()), await site.text());
     await page.click('#revealBtn');
     await site.star(5); await site.star(2);
-    assert(await site.players() === 'Ana: 2 points, 1 song | Ben: no songs yet', await site.players());
+    assert(await site.players() === 'Ana: 2 points, 1 song | Ben: no points yet', await site.players());
     assert(/^Ben is up/.test(await site.turn()), await site.turn());
   },
 
@@ -273,7 +275,7 @@ const tests = {
     assert(/How did Cy do/.test(await site.text()), await site.text());
     await site.star(3);
     await page.click('#skipTurn'); // after scoring, only the next singer changes
-    assert(await site.players() === 'Ana: no songs yet | Ben: no songs yet | Cy: 3 points, 1 song', await site.players());
+    assert(await site.players() === 'Ana: no points yet | Ben: no points yet | Cy: 3 points, 1 song', await site.players());
     assert(/^Ben is up/.test(await site.turn()) && /Next song: Ben/.test(await site.text()), await site.turn());
   },
 
@@ -288,7 +290,83 @@ const tests = {
     await page.click('#badBtn');
     assert(/Ana gets 4 points/.test(await site.text()), await site.text());
     await page.click('#badBtn'); // no video left
-    assert(/Ana gets 4 points/.test(await site.text()) && await site.players() === 'Ana: 4 points, 1 song | Ben: no songs yet', await site.players());
+    assert(/Ana gets 4 points/.test(await site.text()) && await site.players() === 'Ana: 4 points, 1 song | Ben: no points yet', await site.players());
+  },
+
+  'guess: only the host card shows until Play, then the original recording': async (site) => {
+    const { page } = site;
+    const [song] = read('2025.json');
+    await site.set({ blind: false, from: 2025, to: 2025, top: 1, skip: 0, mode: 'guess' });
+    assert(!(await page.isVisible('#blindRow')), 'guessing is always blind');
+    const card = await site.pick();
+    assert(/Host: keep this screen to yourself/.test(card) && /number 1 in 2025/.test(card), card);
+    assert(!card.includes(song.title) && await site.src() === '', 'song given away');
+    await page.click('#revealBtn');
+    assert((await site.src()).includes(id(song.lyricVideo)) && /autoplay=1/.test(await site.src()), await site.src());
+    assert(await page.locator('.score *').count() === 0, 'nothing to score without players');
+  },
+
+  'guess: switching to it from a song on screen picks a secret one': async (site) => {
+    const { page } = site;
+    await site.set({ blind: false, from: 2025, to: 2025, top: 3, skip: 0 });
+    const title = (await site.pick()).split('\n')[0];
+    await site.set({ mode: 'guess' });
+    assert(/Guess the song/.test(await site.text()) && !(await site.text()).includes(title) && await site.src() === '', await site.text());
+    await page.click('#revealBtn');
+    const secret = (await site.text()).split('\n')[0];
+    assert(secret !== title, 'everyone has just seen that song');
+    await site.set({ mode: 'karaoke' });
+    assert((await site.text()).split('\n')[0] !== secret && await site.src() !== '', 'back to singing, with another song');
+    await site.set({ blind: true });
+    await site.random();
+    const hint = /rank (\d) in/.exec(await site.text())[1];
+    await site.set({ mode: 'guess' }); // still a secret, so keep it
+    assert(new RegExp(`number ${hint} in 2025`).test(await site.text()), await site.text());
+    await page.reload(); await site.ready();
+    assert(/Guess the song/.test(await site.text()), 'mode should be remembered');
+  },
+
+  'guess: the host rotates and everyone who got it scores': async (site) => {
+    const { page } = site;
+    await site.addPlayers('Ana', 'Ben', 'Cy');
+    await site.set({ mode: 'guess' });
+    assert(/^Ana hosts, then Ben/.test(await site.turn()) && /Ana, you host/.test(await site.pick()), await site.text());
+    await page.click('#revealBtn');
+    await page.evaluate(() => { document.querySelector('iframe').dataset.same = 'yes'; });
+    assert(await page.locator('.guesser').allInnerTexts().then((t) => t.join()) === 'Ben,Cy,Nobody', 'the host cannot guess');
+    await site.gotIt('Ben'); await site.gotIt('Cy');
+    assert(await site.players() === 'Ana: no points yet | Ben: 1 point | Cy: 1 point', await site.players());
+    await site.gotIt('Cy'); // mis-tap
+    assert(await site.players() === 'Ana: no points yet | Ben: 1 point | Cy: no points yet', await site.players());
+    assert(await page.innerText('#nextBtn') === 'Next song: Ben hosts' && await page.locator('iframe[data-same]').count() === 1, await page.innerText('#nextBtn'));
+    await page.click('#nextBtn'); await page.click('#revealBtn');
+    await site.gotIt('Nobody');
+    assert(/^Cy hosts, then Ana/.test(await site.turn()), 'a round nobody got still moves on');
+    await site.gotIt('Ana'); await site.gotIt('Nobody'); // Ana was wrong after all
+    assert(await site.players() === 'Ana: no points yet | Ben: 1 point | Cy: no points yet', await site.players());
+    assert(/^Cy hosts, then Ana/.test(await site.turn()), 'correcting must not move on again');
+    await site.random(); await page.click('#revealBtn');
+    await site.random(); // a song nobody could know: same host again
+    assert(/Cy, you host/.test(await site.text()), await site.text());
+  },
+
+  'guess: works next to karaoke in one party, and when people leave': async (site) => {
+    const { page } = site;
+    page.on('dialog', (d) => d.accept());
+    await site.addPlayers('Ana', 'Ben', 'Cy');
+    await site.random(); await page.click('#revealBtn'); await site.star(4);
+    await site.set({ mode: 'guess' });
+    assert(/Ben, you host/.test(await site.text()), await site.text());
+    await page.click('#revealBtn'); await site.gotIt('Ana'); await site.gotIt('Cy');
+    assert(await site.players() === 'Ana: 5 points, 1 song | Ben: no points yet | Cy: 1 point', await site.players());
+    await page.click('button[aria-label="Remove Cy"]');
+    await site.gotIt('Ana'); // take it back: with Cy gone, that leaves nobody
+    assert(await page.getAttribute('.guesser:text-is("Nobody")', 'aria-pressed') === 'true', 'Cy left but still counts');
+    assert(await site.players() === 'Ana: 4 points, 1 song | Ben: no points yet', await site.players());
+    await page.click('#nextBtn'); await page.click('#revealBtn');
+    assert(await page.locator('.guesser').allInnerTexts().then((t) => t.join()) === 'Ben,Nobody', 'Ana hosts');
+    await page.click('button[aria-label="Remove Ben"]');
+    assert(/Add more players/.test(await site.text()), await site.text());
   },
 
   'party: survives a reload': async (site) => {
@@ -297,7 +375,7 @@ const tests = {
     await site.random(); await page.click('#revealBtn'); await site.star(5);
     await page.reload(); await site.ready();
     assert(/^Ben is up/.test(await site.turn()) && /for Ben/.test(await site.text()), await site.turn());
-    assert(await site.players() === 'Ana: 5 points, 1 song | Ben: no songs yet', await site.players());
+    assert(await site.players() === 'Ana: 5 points, 1 song | Ben: no points yet', await site.players());
   },
 
   'party: people can leave without upsetting the order': async (site) => {
@@ -333,7 +411,7 @@ const tests = {
     assert(rows.join(' | ') === '🥇 Ben 5 points, 1 song | 🥈 Ana 3 points, 1 song | 🥈 Cy 3 points, 1 song | 4. Di 1 point, 1 song', rows.join(' | '));
     assert(await site.src() === '', 'the video should stop');
     await page.click('#newGame');
-    assert(await site.players() === ['Ana', 'Ben', 'Cy', 'Di'].map((n) => `${n}: no songs yet`).join(' | '), await site.players());
+    assert(await site.players() === ['Ana', 'Ben', 'Cy', 'Di'].map((n) => `${n}: no points yet`).join(' | '), await site.players());
     await site.random(); await site.star(2);
     await page.click('#resultsBtn');
     await page.click('#endParty');
@@ -349,7 +427,7 @@ const tests = {
     await site.addPlayers('   ');
     assert(/Type a name/.test(await page.innerText('#playerError')), 'blank accepted');
     await site.addPlayers('<b>Bo</b>');
-    assert(await site.players() === 'Ana Lee: no songs yet | <b>Bo</b>: no songs yet', await site.players());
+    assert(await site.players() === 'Ana Lee: no points yet | <b>Bo</b>: no points yet', await site.players());
     assert(!(await page.isVisible('#playerError')) && await page.locator('#party b, #turn b').count() === 0, 'HTML in names');
   },
 
